@@ -7,7 +7,7 @@ const now=()=>Math.floor(Date.now()/1000);
 const sql=(env,s,...args)=>env.DB.prepare(s).bind(...args);
 const ready=env=>!!env.DB&&typeof env.OWNER_PASSWORD==='string'&&env.OWNER_PASSWORD.length>=24;
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const headers={'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff','X-Frame-Options':'DENY','Referrer-Policy':'no-referrer'};
+const headers={'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff','X-Frame-Options':'DENY','Referrer-Policy':'same-origin'};
 const cookie=(v,age)=>COOKIE+'='+v+'; Path=/; Max-Age='+age+'; Secure; HttpOnly; SameSite=Strict';
 const redirect=(path,c)=>new Response(null,{status:303,headers:{...headers,Location:path,...(c?{'Set-Cookie':c}:{})}});
 export const deny=(status=403)=>Response.json({error:status===401?'Sign in required':status===503?'Account service unavailable':'Forbidden'},{status,headers});
