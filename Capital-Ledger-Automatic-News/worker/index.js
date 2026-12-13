@@ -1,18 +1,8 @@
+import {runAuto} from './auto-desk.js';
+import {guard,accountBar} from './auth.js';
 import {withStorage} from './storage.js';
 import core, {readJSON,read,archiveRead,queryArchive,readIntelligence,readMarketReports,publish,publishIntelligence,publishMarketReports,processTelegram,equivalent,valid,meta,storyDate,withinRetention,companyValid,flowValid,sectorValid,reportValid} from './core.js';
 const json=(body,status=200)=>Response.json(body,{status,headers:{'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}});
-const owner='independent-owner-v1';
-async function same(a,b){
- const enc=new TextEncoder();
- const [x,y]=await Promise.all([crypto.subtle.digest('SHA-256',enc.encode(a)),crypto.subtle.digest('SHA-256',enc.encode(b))]);
- return new Uint8Array(x).reduce((v,c,i)=>v|(c^new Uint8Array(y)[i]),0)===0;
-}
-async function authorized(req,env){
- if(!env.OWNER_PASSWORD||env.OWNER_PASSWORD.length<24)return false;
- const header=req.headers.get('authorization')||'';
- if(!header.startsWith('Basic '))return false;
- try{return await same(atob(header.slice(6)),'owner:'+env.OWNER_PASSWORD)}catch{return false}
-}
 const domains=['nseindia.com','nseindia.in','bseindia.com','sebi.gov.in','rbi.org.in','federalreserve.gov','pib.gov.in','mospi.gov.in','sec.gov','treasury.gov','bls.gov','bea.gov','nsdl.co.in','icra.in','careratings.com','crisilratings.com','indiaratings.co.in','cci.gov.in','ibbi.gov.in','nclt.gov.in','mca.gov.in','dgft.gov.in','finmin.gov.in','adanienterprises.com','adani.com','livemint.com','economictimes.indiatimes.com','business-standard.com','reuters.com','apnews.com','moneycontrol.com','cnbctv18.com','ndtvprofit.com','thehindubusinessline.com','financialexpress.com','ft.com','bloomberg.com','cnbc.com','ecb.europa.eu','imf.org','worldbank.org'];
 const urlKey=x=>{try{let u=new URL(x);if(u.protocol!=='https:'||u.username||u.password)return '';u.hash='';return u.href}catch{return ''}};
 function collectSources(result){
@@ -42,7 +32,7 @@ export function gate(result,raw,archive,expired,now=Date.now()){
 }
 const compact=s=>[s[0],s[1],s[2]];
 async function desk(env,ctx){
- return {state:'Free edition: paid AI research disabled. Use verified manual publication.'};
+ return runAuto(env,ctx);
 }
 async function applyDraft(env,ctx,draft){
  const old=(await read(env))?.stories||[],arc=await archiveRead(env),expired=await readJSON(env,'expired-event-index-v1.json',[]);
@@ -55,10 +45,9 @@ async function applyDraft(env,ctx,draft){
 export default {
  async fetch(req,env,ctx){
   env=withStorage(env);
-  if(!await authorized(req,env))return new Response('Private Capital Ledger. Sign in with username owner.',{status:401,headers:{'WWW-Authenticate':'Basic realm="Capital Ledger", charset="UTF-8"','Cache-Control':'no-store'}});
-  const u=new URL(req.url);
-  if(!['GET','HEAD'].includes(req.method)&&req.headers.get('origin')!==u.origin)return json({error:'Origin mismatch'},403);
-  if(u.pathname==='/desk-review'&&req.method==='GET')return new Response(`<!doctype html><html lang="en"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Research review</title><style>body{max-width:850px;margin:32px auto;padding:0 18px;font:16px system-ui;background:#f6f8f7;color:#152b24}button{font:inherit;padding:10px 15px;background:#153e32;color:white;border:0;border-radius:8px;margin:4px}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:white;padding:16px;border:1px solid #ddd;border-radius:10px}a{color:#155d49}</style><a href="/">Back to The Capital Ledger</a><h1>Independent research review</h1><p>Free edition: paid AI research is disabled. Publish verified news manually through the edition API.</p><button id="run">Run research</button><button id="reload">Refresh draft</button><button id="publish">Approve and publish draft</button><p id="status" role="status"></p><pre id="draft"></pre><script>const status=document.getElementById('status'),draft=document.getElementById('draft');async function load(){let r=await fetch('/api/independent/status');status.textContent=JSON.stringify(await r.json());r=await fetch('/api/independent/draft');draft.textContent=JSON.stringify(await r.json(),null,2)}async function action(path){status.textContent='Working…';try{const r=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});const d=await r.json();if(!r.ok)throw Error(d.error||'Request failed');await load();status.textContent=JSON.stringify(d)}catch(e){status.textContent=e.message}}document.getElementById('run').onclick=()=>action('/api/independent/research');document.getElementById('reload').onclick=load;document.getElementById('publish').onclick=()=>{if(confirm('Have you verified every draft source and number?'))action('/api/independent/publish')};load()</script></html>`,{headers:{'Content-Type':'text/html;charset=utf-8','Cache-Control':'no-store','X-Frame-Options':'DENY'}});
+  const access=await guard(req,env); if(access.response)return access.response;
+  const principal=access.principal,u=new URL(req.url);
+  if(u.pathname==='/desk-review'&&req.method==='GET')return new Response(`<!doctype html><html lang="en"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Research review</title><style>body{max-width:850px;margin:32px auto;padding:0 18px;font:16px system-ui;background:#f6f8f7;color:#152b24}button{font:inherit;padding:10px 15px;background:#153e32;color:white;border:0;border-radius:8px;margin:4px}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:white;padding:16px;border:1px solid #ddd;border-radius:10px}a{color:#155d49}</style><a href="/">Back to The Capital Ledger</a><h1>Independent research review</h1><p>Automatic hourly source-gated news research. Check the status below; unverified candidates are skipped. Detailed market reports and intelligence remain separate.</p><button id="run">Check this hour</button><button id="reload">Refresh status</button><p id="status" role="status"></p><pre id="draft"></pre><script>const status=document.getElementById('status'),draft=document.getElementById('draft');async function load(){let r=await fetch('/api/independent/status');status.textContent=JSON.stringify(await r.json());r=await fetch('/api/independent/draft');draft.textContent=JSON.stringify(await r.json(),null,2)}async function action(path){status.textContent='Working…';try{const r=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});const d=await r.json();if(!r.ok)throw Error(d.error||'Request failed');await load();status.textContent=JSON.stringify(d)}catch(e){status.textContent=e.message}}document.getElementById('run').onclick=()=>action('/api/independent/research');document.getElementById('reload').onclick=load;load()</script></html>`,{headers:{'Content-Type':'text/html;charset=utf-8','Cache-Control':'no-store','X-Frame-Options':'DENY'}});
   if(u.pathname==='/api/independent/status')return json(await readJSON(env,'independent-research-status.json',{state:'not run'}));
   if(u.pathname==='/api/independent/draft'&&req.method==='GET')return json(await readJSON(env,'independent-draft.json',{}));
   if(u.pathname==='/api/independent/publish'&&req.method==='POST'){
@@ -66,9 +55,10 @@ export default {
    return json(await applyDraft(env,ctx,d));
   }
   if(u.pathname==='/api/independent/research'&&req.method==='POST'){try{return json(await desk(env,ctx))}catch(e){return json({error:e.message},502)}}
-  const headers=new Headers(req.headers);headers.delete('oai-authenticated-user-id');headers.delete('authorization');headers.set('oai-authenticated-user-id',owner);
+  const headers=new Headers(req.headers);headers.delete('oai-authenticated-user-id');headers.delete('authorization');headers.set('oai-authenticated-user-id',principal.id);
   const res=await core.fetch(new Request(req,{headers}),env,ctx);
   const out=new Headers(res.headers);out.set('Cache-Control','private, no-store');out.set('X-Content-Type-Options','nosniff');out.set('X-Frame-Options','DENY');
+  if(u.pathname==='/'&&req.method==='GET'&&res.headers.get('Content-Type')?.includes('text/html'))return new Response(accountBar(await res.text(),principal),{status:res.status,headers:out});
   return new Response(res.body,{status:res.status,headers:out});
  },
  async scheduled(event,env,ctx){
