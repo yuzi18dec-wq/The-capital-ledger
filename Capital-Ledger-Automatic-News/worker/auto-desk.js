@@ -71,5 +71,16 @@ export async function runAuto(env,ctx,now=Date.now()){
   let p=await publish(env,[...fresh,...latest].slice(0,100),ctx);let check=(await read(env))?.stories||[],archive=(await archiveRead(env)).stories||[];
   if(!fresh.every(s=>check.some(o=>equivalent(o,s))&&archive.some(o=>equivalent(o,s))))throw Error('Persisted edition/archive verification failed');
   return writeStatus(env,{...status,state:'Published and read back',newStories:p.newEvents,telegram:p.telegram});
- }catch(e){return writeStatus(env,{...status,state:'Research failed; no success claimed',errors:[...status.errors,'AI, publication or readback error (check provider quota and Worker logs)']});}
+}catch(e){
+  let message = String(e?.message || 'Unknown error');
+  for (const key of ['TAVILY_API_KEY', 'OWNER_PASSWORD', 'OPENAI_API_KEY', 'TELEGRAM_BOT_TOKEN']) {
+    if (env[key]) message = message.split(String(env[key])).join('[REDACTED]');
+  }
+  console.error('Research pipeline failure:', e?.name, message.replace(/https?:\/\/\S+/g, '[URL]').slice(0, 300));
+  return writeStatus(env,{
+    ...status,
+    state:'Research failed; no success claimed',
+    errors:[...status.errors,'Research failed. Check private Worker logs.']
+  });
+}
 }
