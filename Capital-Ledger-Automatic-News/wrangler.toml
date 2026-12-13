@@ -14,3 +14,4 @@ crons = ["*/15 * * * *"]
 
 [ai]
 binding = "AI"
+# Automatic research desk
