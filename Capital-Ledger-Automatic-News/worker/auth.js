@@ -103,3 +103,4 @@ export function accountBar(html,p){
  if(!p.owner)html=html.replaceAll('ledger-saved-','ledger-saved-'+p.id+'-').replaceAll("'ledger-saved'","'ledger-saved-"+p.id+"'").replaceAll("'ledger-theme'","'ledger-theme-"+p.id+"'");
  return html.replace('</body>',`<footer style="padding:16px;text-align:center;border-top:1px solid #8885;font:14px system-ui">Signed in as ${esc(p.username)} · ${p.owner?'<a href="/admin" style="color:inherit">Manage access</a> · ':''}<form style="display:inline" method="post" action="/logout"><button type="submit">Sign out</button></form></footer></body>`);
 }
+// Automatic research deployment
