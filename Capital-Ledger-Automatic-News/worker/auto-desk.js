@@ -758,7 +758,6 @@ status.secondaryAccepted = safe.filter(
 ).length;
 
 
-    let safe = [];
 
     for (let r of verified) {
       if (r.status === 'rejected') {
