@@ -1,4 +1,4 @@
-name = "capital-ledger-independent"
+name = "the-capital-ledger"
 main = "worker/index.js"
 compatibility_date = "2026-12-13"
 workers_dev = true
