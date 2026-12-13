@@ -5,6 +5,7 @@ workers_dev = true
 preview_urls = false
 [vars]
 AUTO_PUBLISH = "true"
+TELEGRAM_BOT_USERNAME = "CapitalLedgerNews_bot"
 [[d1_databases]]
 binding = "DB"
 database_name = "capital-ledger-free"
