@@ -58,7 +58,64 @@ export default {
   const headers=new Headers(req.headers);headers.delete('oai-authenticated-user-id');headers.delete('authorization');headers.set('oai-authenticated-user-id',principal.id);
   const res=await core.fetch(new Request(req,{headers}),env,ctx);
   const out=new Headers(res.headers);out.set('Cache-Control','private, no-store');out.set('X-Content-Type-Options','nosniff');out.set('X-Frame-Options','DENY');
-  if(u.pathname==='/'&&req.method==='GET'&&res.headers.get('Content-Type')?.includes('text/html'))return new Response(accountBar(await res.text(),principal),{status:res.status,headers:out});
+  if (u.pathname === '/' && req.method === 'GET' &&
+    res.headers.get('Content-Type')?.includes('text/html')) {
+
+  const page = accountBar(await res.text(), principal);
+
+  const researchPanel = `<script>
+    (() => {
+      const published = document.getElementById('status');
+      if (!published) return;
+
+      const group = document.createElement('div');
+      published.parentNode.insertBefore(group, published);
+      group.appendChild(published);
+
+      const check = document.createElement('div');
+      check.className = 'caption';
+      check.style.marginTop = '4px';
+      check.textContent = 'Last research check: Loading...';
+      group.appendChild(check);
+
+      async function refreshResearchStatus() {
+        try {
+          const response = await fetch('/api/independent/status', {
+            cache: 'no-store'
+          });
+
+          if (!response.ok) throw new Error('Status unavailable');
+
+          const data = await response.json();
+          const date = new Date(data.at);
+
+          const time = data.at && Number.isFinite(date.getTime())
+            ? date.toLocaleString('en-IN', {
+                timeZone: 'Asia/Kolkata'
+              }) + ' IST'
+            : 'Not recorded yet';
+
+          check.textContent = 'Last research check: ' + time +
+            (data.state ? ' | ' + data.state : '');
+
+        } catch {
+          check.textContent = 'Research status unavailable';
+        }
+      }
+
+      refreshResearchStatus();
+
+      setInterval(() => {
+        if (!document.hidden) refreshResearchStatus();
+      }, 60000);
+    })();
+  </script>`;
+
+  return new Response(
+    page.replace('</body>', researchPanel + '</body>'),
+    {status: res.status, headers: out}
+  );
+}
   return new Response(res.body,{status:res.status,headers:out});
  },
  async scheduled(event,env,ctx){
