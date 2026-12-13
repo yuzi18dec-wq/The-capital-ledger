@@ -1,0 +1,1 @@
+CREATE TABLE IF NOT EXISTS ledger_documents (key TEXT PRIMARY KEY, value TEXT NOT NULL);
