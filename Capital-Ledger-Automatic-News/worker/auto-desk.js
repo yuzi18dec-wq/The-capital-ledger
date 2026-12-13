@@ -758,7 +758,6 @@ status.secondaryAccepted = safe.filter(
 ).length;
 
 
-
     for (let r of verified) {
       if (r.status === 'rejected') {
         status.errors.push('Primary document unavailable');
