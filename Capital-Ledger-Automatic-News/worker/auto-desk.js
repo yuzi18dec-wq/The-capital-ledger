@@ -446,31 +446,75 @@ function identity(rule, title, date) {
     '-' + date;
 }
 
-export function story(a, now) {
-  let host = domain(a.url, PRIMARY);
+
+export function corroborates(a, b) {
+  const h1 = domain(a.url, NEWS);
+  const h2 = domain(b.url, NEWS);
+
+  if (!h1 || !h2 || h1 === h2 ||
+      Math.abs(a.time - b.time) > 86400000) return false;
+
+  if (norm(a.title) === norm(b.title) ||
+      a.wire || b.wire) return false;
+
+  const r1 = classify(a.title, h1);
+  const r2 = classify(b.title, h2);
+
+  return !!r1 && !!r2 &&
+    r1[0] === r2[0] &&
+    r1[1] === r2[1] &&
+    similarity(a.title, b.title) >= .65 &&
+    nums(a.title) === nums(b.title);
+}
+
+export function story(a, now, confirm = null) {
+  const primary = domain(a.url, PRIMARY);
+  const host = primary || domain(a.url, NEWS);
 
   if (!host || !recent(a.time, now)) return null;
 
-  let rule = classify(a.title, host);
-  if (!rule) return null;
+  if (!primary &&
+      (!confirm || !corroborates(a, confirm))) return null;
 
-  let d = ist(a.time);
+  const rule = classify(a.title, host);
 
-  let title = a.title
+  if (!rule || (!primary && rule[0] === 'IPO')) return null;
+
+  const d = ist(a.time);
+
+  const title = a.title
     .replace(/\s+[|–-]\s+(?:SEBI|RBI|Federal Reserve Board)$/i, '')
     .trim();
 
-  let s = [
+  const label = primary
+    ? 'Primary source'
+    : 'Secondary source';
+
+  const summary = primary
+    ? 'Summary: ' + a.label +
+      ' published this notice on ' + dateTag(d) +
+      ': ' + title + '.'
+    : 'Summary: ' + host +
+      ' reported on ' + dateTag(d) +
+      ': ' + title +
+      '. The underlying primary disclosure was not verified.';
+
+  const impact = 'Market impact: ' + rule[3] +
+    (primary
+      ? ''
+      : ' Report corroborated at ' + confirm.url +
+        '. Primary confirmation remains pending.') +
+    ' This is a rule-based watchpoint, not an issuer-specific forecast.';
+
+  const s = [
     rule[0],
     rule[1] + ' · ' + dateTag(d) +
+      ' · ' + label +
       ' | event=' + identity(rule, title, d),
     title,
-    'Summary: ' + a.label +
-      ' published this notice on ' + dateTag(d) +
-      ': ' + title + '.',
-    'Market impact: ' + rule[3] +
-      ' This is a rule-based watchpoint, not an issuer-specific forecast.',
-    a.label + ' · ' + dateTag(d),
+    summary,
+    impact,
+    label + ' · ' + a.label + ' · ' + dateTag(d),
     a.url
   ];
 
@@ -572,66 +616,147 @@ export async function runAuto(env, ctx, now = Date.now()) {
       }
     }
 
-    // Newspaper results are discovery leads.
-    // Unverified secondary claims are not published.
+    
+let used = new Set();
 
-    let used = new Set();
+let candidates = found.filter(a => {
+  const host = domain(a.url, [...PRIMARY, ...NEWS]);
 
-    let candidates = found.filter(a => {
-      if (
-        !domain(a.url, PRIMARY) ||
-        !classify(a.title, domain(a.url, PRIMARY)) ||
-        used.has(a.url) ||
-        old.some(s =>
-          url(s[6]) === a.url ||
-          norm(s[2]) === norm(a.title)
-        )
-      ) return false;
+  if (
+    !host ||
+    !classify(a.title, host) ||
+    used.has(a.url) ||
+    old.some(s =>
+      url(s[6]) === a.url ||
+      norm(s[2]) === norm(a.title)
+    )
+  ) return false;
 
-      used.add(a.url);
-      return true;
-    }).slice(0, 10);
+  used.add(a.url);
+  return true;
+}).sort((a, b) =>
+  Number(!!domain(b.url, PRIMARY)) -
+  Number(!!domain(a.url, PRIMARY))
+).slice(0, 10);
 
-    status.primaryCandidates = candidates.length;
+status.primaryCandidates = candidates.filter(
+  a => domain(a.url, PRIMARY)
+).length;
 
-    status.secondaryLeads = found.filter(
-      x => domain(x.url, NEWS)
-    ).length;
+status.secondaryLeads = found.filter(
+  a => domain(a.url, NEWS)
+).length;
 
-    let verified = await Promise.allSettled(
-      candidates.map(async a => {
-        let { response, url: finalURL } = await fetchSafe(a.url);
+let verified = await Promise.allSettled(
+  candidates.map(async a => {
+    const { response, url: finalURL } =
+      await fetchSafe(a.url);
 
-        if (!domain(finalURL, PRIMARY)) {
-          await response.body?.cancel();
-          return null;
-        }
+    const host = domain(finalURL, [...PRIMARY, ...NEWS]);
 
-        if (a.feed) {
-          await response.body?.cancel();
-          return { ...a, url: finalURL };
-        }
+    if (!host) {
+      await response.body?.cancel();
+      return null;
+    }
 
-        if (!/html/i.test(response.headers.get('content-type') || '')) {
-          await response.body?.cancel();
-          return null;
-        }
+    if (a.feed && domain(finalURL, PRIMARY)) {
+      await response.body?.cancel();
+      return { ...a, url: finalURL };
+    }
 
-        let info = articleInfo(await limitedText(response));
+    if (!/html/i.test(
+      response.headers.get('content-type') || ''
+    )) {
+      await response.body?.cancel();
+      return null;
+    }
 
-        if (
-          !recent(info.time, now) ||
-          similarity(a.title, info.title) < .55
-        ) return null;
+    const html = await limitedText(response);
+    const info = articleInfo(html);
 
-        return {
-          ...a,
-          ...info,
-          url: finalURL,
-          label: domain(finalURL, PRIMARY)
-        };
-      })
-    );
+    if (
+      !recent(info.time, now) ||
+      similarity(a.title, info.title) < .55
+    ) return null;
+
+    const wire = [...html.matchAll(/<meta\b[^>]*>/gi)]
+      .some(m => {
+        const x = attributes(m[0]);
+
+        return /author|byline/i.test(
+          x.name || x.property || ''
+        ) &&
+        /\b(reuters|associated press|pti|afp|bloomberg|press trust of india)\b/i
+          .test(x.content || '');
+      });
+
+    return {
+      ...a,
+      ...info,
+      url: finalURL,
+      label: host,
+      wire
+    };
+  })
+);
+
+let items = [];
+
+for (let r of verified) {
+  if (r.status === 'rejected') {
+    status.errors.push('Source document unavailable');
+  } else if (r.value) {
+    items.push(r.value);
+  }
+}
+
+let safe = [];
+
+// Publish primary-source stories first.
+for (let a of items.filter(x => domain(x.url, PRIMARY))) {
+  const s = story(a, now);
+
+  if (s && !duplicate(s, [...old, ...safe])) {
+    safe.push(s);
+  }
+}
+
+// Corroborate secondary reporting.
+const secondaries = items.filter(
+  x => domain(x.url, NEWS)
+);
+
+for (let a of secondaries) {
+  const matchesPrimary = items.some(b =>
+    domain(b.url, PRIMARY) &&
+    similarity(a.title, b.title) >= .60
+  );
+
+  if (
+    matchesPrimary ||
+    [...old, ...safe].some(s =>
+      similarity(s[2], a.title) >= .65 &&
+      nums(s[2]) === nums(a.title)
+    )
+  ) continue;
+
+  const confirm = secondaries.find(
+    b => corroborates(a, b)
+  );
+
+  if (!confirm) continue;
+
+  const s = story(a, now, confirm);
+
+  if (s && !duplicate(s, [...old, ...safe])) {
+    safe.push(s);
+  }
+}
+
+status.secondaryAccepted = safe.filter(
+  s => s[5].startsWith('Secondary source')
+).length;
+
 
     let safe = [];
 
