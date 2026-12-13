@@ -2,6 +2,7 @@ name = "the-capital-ledger"
 main = "worker/index.js"
 compatibility_date = "2026-12-13"
 workers_dev = true
+preview_urls = false
 [vars]
 AUTO_PUBLISH = "false"
 [[d1_databases]]
