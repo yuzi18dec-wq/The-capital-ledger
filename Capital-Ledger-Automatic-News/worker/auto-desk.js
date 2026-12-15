@@ -1,8 +1,9 @@
 // Source-only independent desk. No AI calls. Keep the existing core, auth, storage and cron.
 import {read,readJSON,archiveRead,publish,valid,equivalent,meta,withinRetention} from './core.js';
 const PRIMARY=['nseindia.com','nseindia.in','bseindia.com','sebi.gov.in','rbi.org.in','federalreserve.gov','pib.gov.in','mospi.gov.in','sec.gov','treasury.gov','bls.gov','bea.gov','nsdl.co.in','icra.in','careratings.com','crisilratings.com','indiaratings.co.in','cci.gov.in','ibbi.gov.in','nclt.gov.in','mca.gov.in','dgft.gov.in','finmin.gov.in','adanienterprises.com','adani.com','ecb.europa.eu'];
-const NEWS=['livemint.com','economictimes.indiatimes.com','business-standard.com','reuters.com','apnews.com','moneycontrol.com','cnbctv18.com','ndtvprofit.com','thehindubusinessline.com','financialexpress.com','ft.com','bloomberg.com','cnbc.com'];
+const NEWS=['livemint.com','economictimes.indiatimes.com','business-standard.com','reuters.com','apnews.com','moneycontrol.com','cnbctv18.com','ndtvprofit.com','thehindubusinessline.com','financialexpress.com','ft.com','bloomberg.com','cnbc.com','wsj.com','bbc.com','asia.nikkei.com'];
 const FEEDS=[['SEBI','https://www.sebi.gov.in/sebirss.xml'],['RBI press releases','https://rbi.org.in/pressreleases_rss.xml'],['RBI notifications','https://rbi.org.in/notifications_rss.xml'],['Federal Reserve','https://www.federalreserve.gov/feeds/press_all.xml']];
+const GROUPS=[['economictimes.indiatimes.com','livemint.com','business-standard.com','moneycontrol.com','thehindubusinessline.com'],['reuters.com','apnews.com','ft.com','bloomberg.com','wsj.com','bbc.com','asia.nikkei.com'],['cnbctv18.com','ndtvprofit.com','financialexpress.com','moneycontrol.com','business-standard.com']];
 const QUERIES=['India NSE BSE corporate announcements material acquisition order capex funding earnings credit rating','India IPO SEBI DRHP RHP observations offer allotment listing','India RBI SEBI cabinet trade fiscal policy regulation government','India companies corporate earnings debt refinancing ratings governance exchange filings','Global Federal Reserve ECB US Treasury trade policy sanctions central bank economic releases','India financial regulation SEBI RBI NSE BSE prominent corporate announcement'];
 const clean=x=>String(x??'').replace(/<!\[CDATA\[|\]\]>/g,'').replace(/<[^>]*>/g,' ').replace(/&(?:amp|lt|gt|quot|apos|#39|nbsp);/g,m=>({'&amp;':'&','&lt;':'<','&gt;':'>','&quot;':'"','&apos;':"'",'&#39;':"'",'&nbsp;':' '})[m]).replace(/\s+/g,' ').trim();
 const norm=x=>clean(x).normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu,' ').trim();
@@ -19,6 +20,12 @@ function similarity(a,b){let x=words(a),y=words(b),n=[...x].filter(w=>y.has(w)).
 const nums=x=>(String(x).match(/\d[\d,]*(?:\.\d+)?/g)||[]).map(s=>s.replace(/,/g,'')).sort().join(',');
 export function duplicate(s,rows){return rows.some(o=>Array.isArray(o)&&o.length===7&&(equivalent(o,s)||(url(o[6])&&url(o[6])===url(s[6]))||norm(o[2])===norm(s[2])||(similarity(o[2],s[2])>=.72&&nums(o[2])===nums(s[2]))))}
 const RULES=[
+ ['Economy','Debt desk',/\bauction of (?:government of india )?dated securities\b/i,'Monitor auction size, yields and borrowing costs.'],
+ ['Companies','Earnings & guidance',/\b(?:reports?|posts?|records?|beats?|misses?)\b.{0,65}\b(?:profit|loss|earnings|revenue|results)\b|\b(?:cuts?|raises?)\b.{0,50}\b(?:guidance|forecast)\b/i,'Monitor reported results, margins and cash conversion.'],
+ ['Global','Global Politics',/\b(?:trade deal|trade agreement|tariffs|sanctions)\b.{0,70}\b(?:signed|announced|takes effect|agreed|imposed|lifted)\b/i,'Monitor official terms and implementation.'],
+ ['Companies','Filings & governance',/\b(?:files for bankruptcy|defaults on|regulator fines|auditor quits|fraud charges)\b/i,'Monitor official proceedings and financial exposure.'],
+ ['Markets','Market snapshot',/\b(?:rupee|dollar|gold|crude oil|brent|bond yields|treasury yields|s&p 500|nasdaq)\b.{0,70}\b(?:rises?|falls?|surges?|slumps?|closes?|hits?|jumps?)\b/i,'Monitor session timing, liquidity and cross-asset effects.'],
+
  ['Economy','Regulatory radar',/\b(?:monetary penalty|penalty imposed|imposes? (?:a )?(?:monetary )?penalty|cancels? (?:the )?(?:licence|license)|cancellation of (?:licence|license)|restrictions on withdrawals|directions under section)\b/i,'Monitor the official order, affected institution and effective date.'],
  ['Economy','Liquidity operations',/\b(?:variable rate repo|variable rate reverse repo|open market operations|liquidity injection|liquidity absorption|forex swap auction|usd.inr swap auction)\b/i,'Monitor auction terms, settlement and liquidity conditions.'],
  ['Companies','Debt desk',/\b(?:redemption of|call option on|early redemption of|default on)\b.{0,90}\b(?:bonds|debentures|debt|ncds?)\b/i,'Monitor repayment terms, liquidity and refinancing requirements.'],
@@ -45,14 +52,29 @@ const RULES=[
  ['Global','Global Politics',/\b(?:imposes?|imposed|lifts?|lifted|signs?|signed|approves?|approved)\b.{0,80}\b(?:sanctions|tariffs|trade agreement|trade deal|export restrictions)\b/i,'Trade or sanctions changes may affect input costs, export demand and supply chains. Monitor effective dates and affected products or counterparties.'],
  ['Economy','Economy data',/\b(?:consumer price index|inflation|gross domestic product|gdp|unemployment rate|employment situation)\b.{0,90}\b(?:rises?|falls?|rose|fell|increases?|decreases?|released|at |%|percent)\b/i,'The release may change expectations for demand and interest rates. Monitor the official reporting period, revisions and next policy decision.']
 ];
-export function classify(title,host){if(!title||title.length<12||title.length>240||/\b(?:may|could|might|likely|rumour|rumor|sources say|mulls|expected to|preview|opinion|explainer|what to expect|watch today|top stocks|stocks to buy|gmp|recap|last year|reportedly|in talks)\b/i.test(title))return null;for(let r of RULES)if(r[2].test(title)){if(r[0]==='Economy'&&/^(federalreserve\.gov|ecb\.europa\.eu|bls\.gov|bea\.gov|treasury\.gov)$/.test(host))return ['Global',r[1],r[2],r[3]];if(r[0]==='Companies'&&/^(sebi\.gov\.in|rbi\.org\.in|federalreserve\.gov|ecb\.europa\.eu)$/.test(host))continue;return r;}return null}
+export function classify(title,host){if(!title||title.length<12||title.length>240||/\b(?:may|could|might|likely|rumour|rumor|sources say|mulls|expected to|preview|opinion|explainer|what to expect|set to report|ahead of earnings|how to play|analyst calls|watch today|top stocks|stocks to buy|gmp|recap|last year|reportedly|in talks)\b/i.test(title))return null;for(let r of RULES)if(r[2].test(title)){if(r[0]==='Economy'&&/^(federalreserve\.gov|ecb\.europa\.eu|bls\.gov|bea\.gov|treasury\.gov)$/.test(host))return ['Global',r[1],r[2],r[3]];if(r[0]==='Companies'&&/^(sebi\.gov\.in|rbi\.org\.in|federalreserve\.gov|ecb\.europa\.eu)$/.test(host))continue;return r;}return null}
 async function limitedText(r,limit=400000){if(!r.body)return '';const rd=r.body.getReader(),dec=new TextDecoder();let size=0,out='';try{while(size<limit){const {done,value}=await rd.read();if(done)break;size+=value.length;out+=dec.decode(value,{stream:true});}return out+dec.decode()}finally{try{await rd.cancel()}catch{}}}
 async function fetchSafe(u){for(let n=0;n<=2;n++){if(!url(u))throw Error('disallowed source');let r=await fetch(u,{redirect:'manual',signal:AbortSignal.timeout(12000),headers:{Accept:'text/html, application/rss+xml, application/xml, text/xml, */*'}});if(r.status>=300&&r.status<400){let next=r.headers.get('location');if(!next)throw Error('redirect missing target');try{await r.body?.cancel()}catch{};u=new URL(next,u).href;continue;}if(!r.ok)throw Error('HTTP '+r.status);return {response:r,url:url(u)}}throw Error('too many redirects')}
 function attributes(tag){let a={};for(let m of tag.matchAll(/([\w:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/g))a[m[1].toLowerCase()]=m[2]??m[3]??m[4];return a}
-export function articleInfo(html){let title='',dates=[];for(let m of html.matchAll(/<meta\b[^>]*>/gi)){let a=attributes(m[0]),k=(a.property||a.name||a.itemprop||'').toLowerCase();if(k==='og:title'||k==='twitter:title'){if(!title)title=clean(a.content)}if(['article:published_time','datepublished','pubdate','publish-date','publication_date','parsely-pub-date','dc.date.issued','date.published','publishdate','publicationdate','originalpublicationdate','article:published','sailthru.date'].includes(k))dates.push(pubTime(a.content));}for(let m of html.matchAll(/"datePublished"\s*:\s*"([^"]+)"/gi))dates.push(pubTime(m[1]));if(!title)title=clean(html.match(/<h1\b[^>]*>([\s\S]*?)<\/h1>/i)?.[1]||html.match(/<title\b[^>]*>([\s\S]*?)<\/title>/i)?.[1]);for(const m of html.matchAll(/<time\b[^>]*>/gi)){const a=attributes(m[0]);if(/datepublished|published|publication/i.test((a.itemprop||'')+' '+(a.class||'')))dates.push(pubTime(a.datetime));}let good=dates.filter(Number.isFinite);return {title,time:good.length&&Math.max(...good)-Math.min(...good)<=86400000?Math.min(...good):NaN}}
+export function articleInfo(html){
+ let title='', dates=[], description='', author='', body='';
+ const head=html.split(/<\/head>/i)[0];
+ for(const m of head.matchAll(/<meta\b[^>]*>/gi)){
+  const a=attributes(m[0]),k=(a.property||a.name||a.itemprop||'').toLowerCase();
+  if(k==='og:title'||k==='twitter:title')title ||= clean(a.content);
+  if(k==='description'||k==='og:description')description ||= clean(a.content);
+  if(k==='author'||k==='article:author')author ||= clean(a.content);
+  if(['article:published_time','datepublished','pubdate','publish-date','publication_date','parsely-pub-date','dc.date.issued','date.published','publishdate','publicationdate','originalpublicationdate','article:published','sailthru.date'].includes(k))dates.push(pubTime(a.content));
+ }
+ function visit(o){if(!o||typeof o!=='object')return;if(Array.isArray(o)){o.forEach(visit);return;}if([o['@type']].flat().some(t=>/^(NewsArticle|Article|ReportageNewsArticle|BusinessNewsArticle)$/i.test(t||''))&&(!title||similarity(title,o.headline||'')>=.65)){title ||= clean(o.headline);dates.push(pubTime(o.datePublished));description ||= clean(o.description);body ||= clean(o.articleBody);author ||= [o.author].flat().map(x=>typeof x==='string'?x:x?.name||'').join(', ');}if(o['@graph'])visit(o['@graph']);if(o.mainEntity)visit(o.mainEntity);}
+ for(const m of html.matchAll(/<script\b[^>]*type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi)){try{visit(JSON.parse(m[1]));}catch{}}
+ if(!title)title=clean(html.match(/<h1\b[^>]*>([\s\S]*?)<\/h1>/i)?.[1]);
+ if(!body){const article=html.match(/<article\b[^>]*>([\s\S]*?)<\/article>/i)?.[1]||'';body=[...article.matchAll(/<p\b[^>]*>([\s\S]*?)<\/p>/gi)].map(m=>clean(m[1])).join(' ');}
+ const good=dates.filter(Number.isFinite);return {title,time:good.length&&Math.max(...good)-Math.min(...good)<=86400000?Math.min(...good):NaN,description,author,body:body.slice(0,12000)};
+}
 async function search(env,now,primary){
- const q=QUERIES[Math.floor(now/3600000)%QUERIES.length];
- const r=await fetch('https://api.tavily.com/search',{method:'POST',headers:{Authorization:'Bearer '+env.TAVILY_API_KEY,'Content-Type':'application/json'},body:JSON.stringify({query:q,topic:primary?'general':'news',time_range:primary?'week':'day',search_depth:'basic',max_results:15,include_domains:primary?PRIMARY:NEWS,include_answer:false,include_raw_content:false}),signal:AbortSignal.timeout(18000)});
+ const hour=Math.floor(now/3600000); const q=primary?QUERIES[hour%QUERIES.length]:["India corporate earnings acquisitions orders capital raising IPO actual announcements","India economy RBI SEBI fiscal policy trade inflation banking actual developments","Global economy central banks trade sanctions earnings financial markets actual developments"][hour%3];
+ const r=await fetch('https://api.tavily.com/search',{method:'POST',headers:{Authorization:'Bearer '+env.TAVILY_API_KEY,'Content-Type':'application/json'},body:JSON.stringify({query:q,topic:primary?'general':'news',time_range:primary?'week':'day',search_depth:'basic',max_results:15,include_domains:primary?PRIMARY:GROUPS[Math.floor(hour/3)%GROUPS.length],include_answer:false,include_raw_content:false}),signal:AbortSignal.timeout(18000)});
  if(!r.ok)throw Error('Tavily HTTP '+r.status);
  const data=await r.json();return (data.results||[]).map(x=>({url:url(x.url),title:clean(x.title),label:domain(x.url,primary?PRIMARY:NEWS),feed:false})).filter(x=>x.url&&x.title&&x.label);
 }
@@ -65,16 +87,16 @@ export function corroborates(a,b){
 }
 export function story(a,now,confirm=null){
  const primary=domain(a.url,PRIMARY),host=primary||domain(a.url,NEWS);
- if(!host||!recent(a.time,now)||(!primary&&(!confirm||!corroborates(a,confirm))))return null;
- const rule=classify(a.title,host);if(!rule||(!primary&&rule[0]==='IPO'))return null;
- const d=ist(a.time),title=a.title.replace(/\s+[|–-]\s+(?:SEBI|RBI|Federal Reserve Board)$/i,'').trim(),label=primary?'Primary source':'Secondary source';
+ if(!host||!recent(a.time,now)||(!primary&&!a.reportingVerified&&(!confirm||!corroborates(a,confirm))))return null;
+ const rule=classify(a.title,host);if(!rule)return null;
+ const d=ist(a.time),title=a.title.replace(/\s+[|–-]\s+(?:SEBI|RBI|Federal Reserve Board)$/i,'').trim(),label=primary?'Primary source':confirm?'Corroborated reporting':'Verified reporting';
  const summary='Summary: '+a.label+' '+(primary?'published this notice':'reported')+' on '+dateTag(d)+': '+title+'.'+(primary?'':' Primary disclosure not verified.');
- const impact='Market impact: '+rule[3]+(primary?'':' Corroborating report: '+confirm.url+'. Primary confirmation pending.')+' This is a rule-based watchpoint, not an issuer-specific forecast.';
+ const impact='Market impact: '+rule[3]+(primary?'':confirm?' Corroborating report: '+confirm.url+'. Primary confirmation pending.':' Publisher reporting; primary confirmation not established.')+' This is a rule-based watchpoint, not an issuer-specific forecast.';
  const s=[rule[0],rule[1]+' · '+dateTag(d)+' · '+label+' | event='+identity(rule,title,d),title,summary,impact,label+' · '+a.label+' · '+dateTag(d),a.url];return valid(s)&&withinRetention(s)?s:null;
 }
 async function writeStatus(env,status){await env.BUCKET.put('independent-research-status.json',JSON.stringify(status));return status}
 export async function runAuto(env,ctx,now=Date.now()){
- let status={at:new Date(now).toISOString(),state:'checking',mode:'Source-only (no AI)',newStories:0,sources:[],errors:[],rejections:{},primaryCandidates:0,secondaryLeads:0,secondaryAccepted:0};
+ let status={at:new Date(now).toISOString(),state:'checking',mode:'V4 source-only (no AI)',newStories:0,sources:[],errors:[],rejections:{},primaryCandidates:0,secondaryLeads:0,secondaryAccepted:0};
  status.rejectionDetails=[];
  const reject=(reason,a={},detail='')=>{status.rejections[reason]=(status.rejections[reason]||0)+1;if(status.rejectionDetails.length<60)status.rejectionDetails.push({reason,title:clean(a.title).slice(0,240),url:url(a.url),source:a.label||'',detail:String(detail).slice(0,180)});return null};
  if(env.AUTO_PUBLISH!=='true')return writeStatus(env,{...status,state:'Setup required: enable AUTO_PUBLISH'});
@@ -86,16 +108,23 @@ export async function runAuto(env,ctx,now=Date.now()){
  if(env.TAVILY_API_KEY)jobs.push({label:'Tavily Primary',work:()=>search(env,now,true)},{label:'Tavily Secondary',work:()=>search(env,now,false)});else status.errors.push('Tavily secret missing; official feeds only');
  let results=await Promise.allSettled(jobs.map(j=>j.work())),found=[];
  for(let i=0;i<results.length;i++){let r=results[i],name=jobs[i].label;if(r.status==='fulfilled'){status.sources.push({name,count:r.value.length});found.push(...r.value)}else status.errors.push(name+' unavailable');}
+ const pending=await readJSON(env,'auto-v4-pending.json',[]);
+ found.push(...(Array.isArray(pending)?pending:[]).filter(a=>now-a.queuedAt<24*3600000));
  const used=new Set();
  const eligible=found.filter(a=>{
    const host=domain(a.url,[...PRIMARY,...NEWS]);
    if(!host)return reject('Source not allowed',a);
+   if(/corporate filings|ratingdetails|stock tips|analyst calls|set to report|how to play|money market operations as on/i.test(a.title))return reject('Directory, preview, opinion or routine data',a);
    if(used.has(a.url)||old.some(s=>url(s[6])===a.url||norm(s[2])===norm(a.title)))return reject('Already seen',a);
    used.add(a.url);return true;
  });
+ eligible.sort((a,b)=>Number(!!b.queuedAt)-Number(!!a.queuedAt));
  const candidates=[...eligible.filter(a=>domain(a.url,PRIMARY)).slice(0,12),...eligible.filter(a=>domain(a.url,NEWS)).slice(0,12)];
  status.primaryCandidates=candidates.filter(a=>domain(a.url,PRIMARY)).length;
- status.deferredCandidates=eligible.length-candidates.length;
+ const selected=new Set(candidates.map(a=>a.url));
+ const deferred=eligible.filter(a=>!selected.has(a.url)).slice(0,60).map(a=>({...a,queuedAt:a.queuedAt||now}));
+ await env.BUCKET.put('auto-v4-pending.json',JSON.stringify(deferred));
+ status.deferredCandidates=deferred.length;
  status.secondaryLeads=found.filter(a=>domain(a.url,NEWS)).length;
  const items=[];
  // Limit simultaneous outbound requests.
@@ -123,11 +152,15 @@ export async function runAuto(env,ctx,now=Date.now()){
  for(const a of secondaries){
    if(!classify(a.title,domain(a.url,NEWS))){reject('Secondary headline not classified',a);continue;}
    if([...old,...safe].some(s=>similarity(s[2],a.title)>=.65&&nums(s[2])===nums(a.title))){reject('Duplicate event',a);continue;}
-   const confirm=secondaries.find(b=>corroborates(a,b));if(!confirm){reject('No independent corroboration',a);continue;}
+   const confirm=secondaries.find(b=>corroborates(a,b));
+   const evidence=(a.description||'')+' '+(a.body||'');
+   const disputed=/\b(?:sources|anonymous|alleged|alleges|claims?|reportedly|unconfirmed|investigation|fraud|war|attack|sanctions|trade deal|trade agreement)\b/i.test(a.title);
+   a.reportingVerified=!!a.author && (a.body||'').length>=350 && similarity(a.title,evidence.slice(0,1200))>=.12 && !disputed;
+   if(!confirm&&!a.reportingVerified){reject('Insufficient attributed reporting or corroboration',a);continue;}
    const s=story(a,now,confirm);if(!s){reject('Secondary story validation failed',a);continue;}
    if(duplicate(s,[...old,...safe])){reject('Duplicate event',a);continue;}safe.push(s);
  }
- status.secondaryAccepted=safe.filter(s=>s[5].startsWith('Secondary source')).length;
+ status.secondaryAccepted=safe.filter(s=>/^(Verified reporting|Corroborated reporting)/.test(s[5])).length;
  if(!safe.length)return writeStatus(env,{...status,state:status.errors.length?'No verified new material events; some sources unavailable':'No verified new material events'});
  let latest=(await read(env))?.stories||[],history=(await archiveRead(env)).stories||[],gone=await readJSON(env,'expired-event-index-v1.json',[]);
  let fresh=safe.filter(s=>!duplicate(s,[...latest,...history,...gone]));
