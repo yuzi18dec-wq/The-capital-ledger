@@ -1,7 +1,7 @@
 import {runAuto} from './auto-desk.js';
 import {guard,accountBar} from './auth.js';
 import {withStorage} from './storage.js';
-import core, {readJSON,read,archiveRead,queryArchive,readIntelligence,readMarketReports,publish,publishIntelligence,publishMarketReports,processTelegram,equivalent,valid,meta,storyDate,withinRetention,companyValid,flowValid,sectorValid,reportValid} from './core.js';
+import core, {readJSON,read,archiveRead,queryArchive,readIntelligence,readMarketReports,publish,publishIntelligence,publishMarketReports,processTelegram,pruneArticles,equivalent,valid,meta,storyDate,withinRetention,companyValid,flowValid,sectorValid,reportValid} from './core.js';
 const json=(body,status=200)=>Response.json(body,{status,headers:{'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}});
 const domains=['nseindia.com','nseindia.in','bseindia.com','sebi.gov.in','rbi.org.in','federalreserve.gov','pib.gov.in','mospi.gov.in','sec.gov','treasury.gov','bls.gov','bea.gov','nsdl.co.in','icra.in','careratings.com','crisilratings.com','indiaratings.co.in','cci.gov.in','ibbi.gov.in','nclt.gov.in','mca.gov.in','dgft.gov.in','finmin.gov.in','adanienterprises.com','adani.com','livemint.com','economictimes.indiatimes.com','business-standard.com','reuters.com','apnews.com','moneycontrol.com','cnbctv18.com','ndtvprofit.com','thehindubusinessline.com','financialexpress.com','ft.com','bloomberg.com','cnbc.com','ecb.europa.eu','imf.org','worldbank.org'];
 const urlKey=x=>{try{let u=new URL(x);if(u.protocol!=='https:'||u.username||u.password)return '';u.hash='';return u.href}catch{return ''}};
@@ -121,6 +121,6 @@ export default {
  async scheduled(event,env,ctx){
   env=withStorage(env);
   try{await desk(env,ctx)}catch(e){await env.BUCKET.put('independent-research-error.json',JSON.stringify({at:new Date().toISOString(),error:e.message}))}
-  finally{try{await processTelegram(env)}catch(e){await env.BUCKET.put('independent-telegram-error.json',JSON.stringify({at:new Date().toISOString(),error:'Telegram processing failed'}))}}
+  finally{if(new Date(event.scheduledTime).getUTCMinutes()===0){try{if(env.TELEGRAM_ENABLED==='true')await processTelegram(env);else await pruneArticles(env)}catch(e){await env.BUCKET.put('independent-maintenance-error.json',JSON.stringify({at:new Date().toISOString(),error:'Maintenance failed'}))}}}
  }
 };
