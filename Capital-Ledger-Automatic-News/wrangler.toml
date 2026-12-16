@@ -5,13 +5,14 @@ workers_dev = true
 preview_urls = false
 [vars]
 AUTO_PUBLISH = "true"
+TELEGRAM_ENABLED = "false"
 TELEGRAM_BOT_USERNAME = "CapitalLedgerNews_bot"
 [[d1_databases]]
 binding = "DB"
 database_name = "capital-ledger-free"
 database_id = "e360fd3d-fcc3-466c-b31c-b51cd39d77f6"
 [triggers]
-crons = ["*/15 * * * *"]
+crons = ["*/5 * * * *"]
 
 [ai]
 binding = "AI"
