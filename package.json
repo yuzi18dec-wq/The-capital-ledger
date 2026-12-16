@@ -1,1 +1,0 @@
-{"name":"capital-ledger-independent","private":true,"type":"module","scripts":{"test":"node scripts/test-watchlist.mjs && node scripts/test-independent.mjs","dev":"wrangler dev","deploy":"wrangler deploy"},"devDependencies":{"wrangler":"^4.0.0"}}
