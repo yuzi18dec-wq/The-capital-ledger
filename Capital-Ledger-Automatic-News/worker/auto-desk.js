@@ -13,10 +13,13 @@ function url(s){try{let u=new URL(s);if(u.protocol!=='https:'||u.username||u.pas
 const ist=t=>new Date(t+19800000).toISOString().slice(0,10);
 const dateTag=d=>new Date(d+'T12:00:00Z').toLocaleDateString('en-GB',{day:'numeric',month:'short',year:'numeric',timeZone:'UTC'});
 export function pubTime(s){s=clean(s);if(!s||! /\d{1,2}:\d{2}/.test(s)||!/(?:Z|[+-]\d{2}:?\d{2}|GMT|UTC|IST)(?:\s*\([^)]*\))?$/i.test(s))return NaN;return Date.parse(s.replace(/\bIST$/i,'+0530'))}
-const HOUR=3600000, RECOVERY=14*24*HOUR;
+const HOUR=3600000, RECOVERY=24*HOUR;
+const highRisk=a=>/\b(?:anonymous|alleged|alleges|unconfirmed|sources say|sources familiar|reportedly|claims?|rumou?r|mulls|could|may be considering)\b/i.test(a.title+' '+(a.description||a.feedDescription||''));
+const significant=a=>!!classifyCandidate(a,domain(a.url,[...PRIMARY,...NEWS]))&&!/Market snapshot|Liquidity operations/.test(classifyCandidate(a,domain(a.url,[...PRIMARY,...NEWS]))[1]);
+function eligibleTime(a,start,end){return inWindow(a,start,end)||(Number.isFinite(a.time)&&a.time>=end-RECOVERY&&a.time<start&&significant(a));}
 const recent=(t,now)=>Number.isFinite(t)&&t<=now+300000&&t>=now-RECOVERY;
 function inWindow(a,start,end){return Number.isFinite(a.time)&&a.time>=start&&a.time<end;}
-function priority(a,now){const host=domain(a.url,[...PRIMARY,...NEWS]);const r=classify(a.title,host);return (r?40:0)+(r&&!/Market snapshot|Liquidity operations/.test(r[1])?20:0)+(domain(a.url,PRIMARY)?8:5)+(a.feed?5:0)+(a.queuedAt?Math.min(20,(now-a.queuedAt)/HOUR):0)+(Number.isFinite(a.time)?Math.max(0,10-(now-a.time)/HOUR):0);}
+function priority(a,now){const host=domain(a.url,[...PRIMARY,...NEWS]);const r=classify(a.title,host);return (Number.isFinite(a.time)&&now-a.time<=HOUR?100: Number.isFinite(a.time)&&now-a.time<=2*HOUR?50:0)+(r?40:0)+(r&&!/Market snapshot|Liquidity operations/.test(r[1])?20:0)+(domain(a.url,PRIMARY)?8:5)+(a.feed?5:0)+(a.queuedAt?Math.min(20,(now-a.queuedAt)/HOUR):0)+(Number.isFinite(a.time)?Math.max(0,10-(now-a.time)/HOUR):0);}
 
 function xml(s,k){return clean(s.match(new RegExp('<'+k+'(?:\\s[^>]*)?>([\\s\\S]*?)<\\/'+k+'>','i'))?.[1]||'')}
 export function feedItems(raw,label,now){
@@ -93,21 +96,23 @@ async function limitedText(r,limit=400000){if(!r.body)return '';const rd=r.body.
 async function fetchSafe(u,budget){for(let n=0;n<=2;n++){if(!url(u))throw Error('disallowed source');if(budget){if(budget.remaining<=0)throw Error('Resource budget exhausted');budget.remaining--;}let r=await fetch(u,{redirect:'manual',signal:AbortSignal.timeout(12000),headers:{Accept:'text/html, application/rss+xml, application/xml, text/xml, */*'}});if(r.status>=300&&r.status<400){let next=r.headers.get('location');if(!next)throw Error('redirect missing target');try{await r.body?.cancel()}catch{};u=new URL(next,u).href;continue;}if(!r.ok)throw Error('HTTP '+r.status);return {response:r,url:url(u)}}throw Error('too many redirects')}
 function attributes(tag){let a={};for(let m of tag.matchAll(/([\w:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/g))a[m[1].toLowerCase()]=m[2]??m[3]??m[4];return a}
 export function articleInfo(html){
- let title='', dates=[], description='', author='', body='';
+ let title='', dates=[], timestampEvidence=[], description='', author='', body='';
+ const add=(kind,raw)=>{const time=pubTime(raw);if(Number.isFinite(time)){timestampEvidence.push({kind,raw:String(raw),time});if(!/modified|updated/i.test(kind))dates.push(time);}};
  const head=html.split(/<\/head>/i)[0];
  for(const m of head.matchAll(/<meta\b[^>]*>/gi)){
   const a=attributes(m[0]),k=(a.property||a.name||a.itemprop||'').toLowerCase();
   if(k==='og:title'||k==='twitter:title')title ||= clean(a.content);
   if(k==='description'||k==='og:description')description ||= clean(a.content);
   if(k==='author'||k==='article:author')author ||= clean(a.content);
-  if(['article:published_time','datepublished','pubdate','publish-date','publication_date','parsely-pub-date','dc.date.issued','date.published','publishdate','publicationdate','originalpublicationdate','article:published','sailthru.date'].includes(k))dates.push(pubTime(a.content));
+  if(['article:published_time','datepublished','pubdate','publish-date','publication_date','parsely-pub-date','dc.date.issued','date.published','publishdate','publicationdate','originalpublicationdate','article:published','sailthru.date'].includes(k))add(k,a.content);
+  if(/modified|updated/.test(k))add(k,a.content);
  }
- function visit(o){if(!o||typeof o!=='object')return;if(Array.isArray(o)){o.forEach(visit);return;}if([o['@type']].flat().some(t=>/^(NewsArticle|Article|ReportageNewsArticle|BusinessNewsArticle)$/i.test(t||''))&&(!title||similarity(title,o.headline||'')>=.65)){title ||= clean(o.headline);dates.push(pubTime(o.datePublished));description ||= clean(o.description);body ||= clean(o.articleBody);author ||= [o.author].flat().map(x=>typeof x==='string'?x:x?.name||'').join(', ');}if(o['@graph'])visit(o['@graph']);if(o.mainEntity)visit(o.mainEntity);}
+ function visit(o){if(!o||typeof o!=='object')return;if(Array.isArray(o)){o.forEach(visit);return;}if([o['@type']].flat().some(t=>/^(NewsArticle|Article|ReportageNewsArticle|BusinessNewsArticle)$/i.test(t||''))&&(!title||similarity(title,o.headline||'')>=.65)){title ||= clean(o.headline);add("jsonld:published",o.datePublished);add("jsonld:modified",o.dateModified);description ||= clean(o.description);body ||= clean(o.articleBody);author ||= [o.author].flat().map(x=>typeof x==='string'?x:x?.name||'').join(', ');}if(o['@graph'])visit(o['@graph']);if(o.mainEntity)visit(o.mainEntity);}
  for(const m of html.matchAll(/<script\b[^>]*type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi)){try{visit(JSON.parse(m[1]));}catch{}}
  if(!title)title=clean(html.match(/<h1\b[^>]*>([\s\S]*?)<\/h1>/i)?.[1]);
  if(!body){const article=html.match(/<article\b[^>]*>([\s\S]*?)<\/article>/i)?.[1]||'';body=[...article.matchAll(/<p\b[^>]*>([\s\S]*?)<\/p>/gi)].map(m=>clean(m[1])).join(' ');}
- for(const m of html.matchAll(/<time\b[^>]*>/gi)){const x=attributes(m[0]);if(/datepublished|published/i.test((x.itemprop||'')+' '+(x.class||'')))dates.push(pubTime(x.datetime));}
- const good=dates.filter(Number.isFinite),conflict=good.length>1&&Math.max(...good)-Math.min(...good)>300000;return {title,time:good.length&&!conflict?Math.min(...good):NaN,dateConflict:conflict,description,author,body:body.slice(0,12000)};
+ for(const m of html.matchAll(/<time\b[^>]*>/gi)){const x=attributes(m[0]);if(/datepublished|published/i.test((x.itemprop||'')+' '+(x.class||'')))add("visible:published",x.datetime);else if(/modified|updated/i.test((x.itemprop||'')+' '+(x.class||'')))add("visible:modified",x.datetime);}
+ const good=dates.filter(Number.isFinite),conflict=good.length>1&&Math.max(...good)-Math.min(...good)>300000;return {title,time:good.length&&!conflict?Math.min(...good):NaN,dateConflict:conflict,timestampEvidence,description,author,body:body.slice(0,12000)};
 }
 async function search(env,now,primary){
  const hour=Math.floor(now/3600000); const q=primary?QUERIES[Math.floor(hour/4)%QUERIES.length]:["India corporate earnings acquisitions orders capital raising IPO actual announcements","India economy RBI SEBI fiscal policy trade inflation banking actual developments","Global economy central banks trade sanctions earnings financial markets actual developments"][hour%3];
@@ -134,19 +139,20 @@ export function editorialScore(a,now){
  const relevance=/Market snapshot|Liquidity operations/.test(rule[1])?3:5;
  return material*5+credibility*5+relevance*4+freshness*3+5*3;
 }
+function sufficient(a){const evidence=(a.description||a.feedDescription||'')+' '+(a.body||'');return evidence.trim().length>=100&&similarity(a.title,evidence.slice(0,1200))>=.12;}
 function identity(rule,title,date){let t=norm(title),h=2166136261;for(let c of t){h=Math.imul(h^c.charCodeAt(0),16777619)}return norm(rule[1]).replace(/ /g,'-')+'-'+(h>>>0).toString(36)+'-'+date}
 export function corroborates(a,b){
  const h1=domain(a.url,NEWS),h2=domain(b.url,NEWS);
  if(!h1||!h2||h1===h2||!Number.isFinite(a.time)||!Number.isFinite(b.time)||Math.abs(a.time-b.time)>86400000||a.wire||b.wire||norm(a.title)===norm(b.title))return false;
- const r1=classify(a.title,h1),r2=classify(b.title,h2);
+ const r1=classifyCandidate(a,h1),r2=classifyCandidate(b,h2);
  return !!r1&&!!r2&&r1[0]===r2[0]&&r1[1]===r2[1]&&similarity(a.title,b.title)>=.55&&(!nums(a.title)||!nums(b.title)||nums(a.title)===nums(b.title));
 }
 export function story(a,now,confirm=null){
  const primary=domain(a.url,PRIMARY),host=primary||domain(a.url,NEWS);
  if(!host||!recent(a.time,now)||(!primary&&!a.reportingVerified&&(!confirm||!corroborates(a,confirm))))return null;
  const rule=classifyCandidate(a,host);if(!rule)return null;
- const d=ist(a.time),title=a.title.replace(/\s+[|–-]\s+(?:SEBI|RBI|Federal Reserve Board)$/i,'').trim(),label=primary?'Primary source':confirm?'Corroborated reporting':'Verified reporting';
- const summary='Originally published at '+new Date(a.time).toISOString()+' ('+new Date(a.time).toLocaleString('en-IN',{timeZone:'Asia/Kolkata'})+' IST). Verified at '+new Date(now).toISOString()+'. '+(a.time<Math.floor(now/HOUR)*HOUR-HOUR?'Delayed verification; not breaking news. ':'')+'Summary: '+a.label+' '+(primary?'published this notice':'reported')+' on '+dateTag(d)+': '+title+'.'+(primary?'':a.feedOnly?' Verified publisher feed metadata; full article unavailable. Primary disclosure not verified.':' Primary disclosure not verified.');
+ const d=ist(a.time),title=a.title.replace(/\s+[|–-]\s+(?:SEBI|RBI|Federal Reserve Board)$/i,'').trim(),label=primary?'Primary source':confirm?'Corroborated reporting':'Trusted publisher reporting';
+ const summary='Originally published at '+new Date(a.time).toISOString()+' ('+new Date(a.time).toLocaleString('en-IN',{timeZone:'Asia/Kolkata'})+' IST). Processed at '+new Date(now).toISOString()+'. '+(a.time<Math.floor(now/HOUR)*HOUR-HOUR?'Recovered coverage; not breaking news. ':'')+'Summary: '+a.label+' '+(primary?'published this notice':'reported')+' on '+dateTag(d)+': '+title+'.'+(primary?'':a.feedOnly?' Publisher feed information; full article unavailable. Primary disclosure not verified.':' Primary disclosure not verified.');
  const concept=/Earnings|Expansion|Corporate action/.test(rule[1])?'Cash flow, ROIC and valuation':/Debt|Credit|Liquidity|Monetary/.test(rule[1])?'Credit risk, yields and discount rates':/Politics|Policy|Supply|Regulation/.test(rule[1])?'Policy transmission, supply shocks and sector exposure':'Risk, demand and asset pricing';
  const impact='Financial learning: '+concept+'. Market impact: '+rule[3]+(primary?'':confirm?' Corroborating report: '+confirm.url+'. Primary confirmation pending.':' Publisher reporting; primary confirmation not established.')+' This is a rule-based watchpoint, not an issuer-specific forecast.';
  const s=[rule[0],rule[1]+' · '+dateTag(d)+' · '+label+' | event='+identity(rule,title,d),title,summary,impact,label+' · '+a.label+' · '+dateTag(d),a.url];return valid(s)&&withinRetention(s)?s:null;
@@ -155,20 +161,24 @@ async function writeStatus(env,status){
  const phaseKey='independent-research-'+status.phase+'.json';
  await env.BUCKET.put(phaseKey,JSON.stringify(status));
  const other=await readJSON(env,'independent-research-'+(status.phase==='discovery'?'verification':'discovery')+'.json',null);
- const combined={...status,discovery:status.phase==='discovery'?status:other,verification:status.phase==='verification'?status:other};
+ const prev=await readJSON(env,'independent-research-status.json',null);
+ const same=prev?.window?.end===status.window?.end;
+ const hourly=status.phase==='discovery'?{published:0,processed:0,batches:0,rejections:{}}:{...(same?prev.hourly:null)};
+ if(status.phase==='verification'){hourly.published=(hourly.published||0)+status.newStories;hourly.processed=(hourly.processed||0)+(status.verifiedDocuments||0);hourly.batches=(hourly.batches||0)+1;hourly.rejections={...(hourly.rejections||{})};for(const [k,v] of Object.entries(status.rejections))hourly.rejections[k]=(hourly.rejections[k]||0)+v;}
+ const combined={...status,hourly,discovery:status.phase==='discovery'?status:other,verification:status.phase==='verification'?status:other};
  await env.BUCKET.put('independent-research-status.json',JSON.stringify(combined));return combined;
 }
 function queueStamp(a,now){return {...a,queuedAt:Number.isFinite(a.queuedAt)&&a.queuedAt>0?a.queuedAt:now};}
 
 async function runBatch(env,ctx,now,discovery){
- let status={at:new Date(now).toISOString(),state:'checking',mode:'V9.1 Independent Verification source-only (no AI)',phase:discovery?'discovery':'verification',newStories:0,sources:[],errors:[],rejections:{},primaryCandidates:0,secondaryLeads:0,secondaryAccepted:0};
+ let status={at:new Date(now).toISOString(),state:'checking',mode:'V9.2 Trust-tier source-only (no AI)',phase:discovery?'discovery':'verification',newStories:0,sources:[],errors:[],rejections:{},primaryCandidates:0,secondaryLeads:0,secondaryAccepted:0};
  status.rejectionDetails=[];
  const reject=(reason,a={},detail='')=>{status.rejections[reason]=(status.rejections[reason]||0)+1;if(status.rejectionDetails.length<60 && reason!=='Outside hourly window' && reason!=='Repeated discovery this cycle')status.rejectionDetails.push({reason,title:clean(a.title).slice(0,240),url:url(a.url),source:a.label||'',detail:String(detail).slice(0,180)});return null};
  if(env.AUTO_PUBLISH!=='true')return writeStatus(env,{...status,state:'Setup required: enable AUTO_PUBLISH'});
  try{
  const hour=Math.floor(now/HOUR), end=hour*HOUR;
  const checkpoint=await readJSON(env,'auto-v8-checkpoint.json',null);
- const start=Math.max(end-RECOVERY,Math.min(end-HOUR,Number(checkpoint?.end)||end-HOUR));
+ const start=end-2*HOUR;
  const budget={remaining:Math.max(25,Math.min(45,Number(env.AUTO_FETCH_BUDGET)||45))};
  const health=await readJSON(env,'auto-v81-source-health.json',{});
  const nextHealth={...health};
@@ -189,7 +199,7 @@ async function runBatch(env,ctx,now,discovery){
  for(const a of Array.isArray(pending)?pending:[]){
    if(!a||typeof a!=='object'){reject('Invalid queue entry');continue;}
    if(!Number.isFinite(a.queuedAt)||a.queuedAt<=0||a.queuedAt>now){reject('Invalid queue timestamp',a);continue;}
-   if(now-a.queuedAt>=RECOVERY){reject('Queue recovery expired',a);continue;}
+   if(now-a.queuedAt>=RECOVERY||(Number.isFinite(a.time)&&now-a.time>=RECOVERY)){reject('Queue recovery expired',a);continue;}
    found.push({...a,carried:true});
  }
  found.sort((a,b)=>Number(!!b.carried)-Number(!!a.carried)||Number(!!b.feed)-Number(!!a.feed));
@@ -201,7 +211,7 @@ async function runBatch(env,ctx,now,discovery){
    if(/corporate filings|ratingdetails|stock tips|analyst calls|set to report|how to play/i.test(a.title))return reject('Directory, preview, opinion or routine data',a);
    if(old.some(s=>url(s[6])===a.url||norm(s[2])===norm(a.title)))return reject('Previously published',a);
    if(used.has(a.url))return reject('Repeated discovery this cycle',a);
-   if(a.feed&&!a.carried&&!inWindow(a,start,end))return reject('Outside hourly window',a);
+   if(a.feed&&!a.carried&&!eligibleTime(a,start,end))return reject('Outside hourly window',a);
    // Unclassified feed headlines may qualify after article inspection.
    status.uniqueCandidates++;
    used.add(a.url);if(!a.windowStart||!a.windowEnd){a.windowStart=start;a.windowEnd=end;}return true;
@@ -220,25 +230,33 @@ async function runBatch(env,ctx,now,discovery){
  for(let i=0;i<candidates.length;i+=4){
  if(budget.remaining<1||Date.now()>deadline){deferred.push(...candidates.slice(i).map(a=>({...a,queuedAt:a.queuedAt||now})));break;}
  const verified=await Promise.allSettled(candidates.slice(i,i+4).map(async a=>{
-   const {response,url:finalURL}=await fetchSafe(a.url,budget),host=domain(finalURL,[...PRIMARY,...NEWS]);
+   const host0=domain(a.url,[...PRIMARY,...NEWS]);
+   const feedFallback=()=>a.feed&&Number.isFinite(a.time)&&eligibleTime(a,a.windowStart,a.windowEnd)&&sufficient(a)&&!highRisk(a)?{...a,description:a.feedDescription,author:a.feedAuthor,feedOnly:true,label:host0,timestampEvidence:[{kind:'publisher RSS',time:a.time}]}:null;
+   if(Number(nextHealth['host:'+host0]?.retryAt)>now){const fallback=feedFallback();if(fallback)return fallback;throw Error('Publisher backoff');}
+   let fetched;try{fetched=await fetchSafe(a.url,budget);}catch(e){if(/^HTTP (401|403|429)$/.test(e.message)){nextHealth['host:'+host0]={retryAt:now+HOUR};const fallback=feedFallback();if(fallback)return fallback;}throw e;}
+   const {response,url:finalURL}=fetched,host=domain(finalURL,[...PRIMARY,...NEWS]);
    if(!/html/i.test(response.headers.get('content-type')||'')){await response.body?.cancel();return reject('Non-HTML document requires verification',a);}
    const html=await limitedText(response),info=articleInfo(html);
    // A publisher's own explicit RSS publication time is usable for secondary reporting only, if page metadata is absent and not conflicting.
-   if(!Number.isFinite(info.time)&&!info.dateConflict&&domain(finalURL,NEWS)&&a.feed&&Number.isFinite(a.time))info.time=a.time;
+   if(a.feed&&Number.isFinite(a.time)){info.timestampEvidence.push({kind:'publisher RSS',time:a.time});if(!Number.isFinite(info.time)&&!info.dateConflict)info.time=a.time;else if(Number.isFinite(info.time)&&Math.abs(info.time-a.time)>300000)info.dateConflict=true;}
    // Never substitute feed ingestion time for missing original publication metadata.
    if(!Number.isFinite(info.time)&&domain(finalURL,PRIMARY))return reject('Official publication time unavailable',a,'Exact source time required; date-only notices excluded from hourly news');
+   if(info.dateConflict){if((a.attempts||0)<3)retry.push({...a,attempts:(a.attempts||0)+1});return reject('Conflicting publication timestamps',a);}
    if(!recent(info.time,now))return reject(Number.isFinite(info.time)?'Stale or future publication date':'Missing or conflicting publication date',a,Number.isFinite(info.time)?new Date(info.time).toISOString():'No consistent original publication metadata');
-   if(!inWindow(info,a.windowStart,a.windowEnd))return reject('Outside hourly window',a,'Original source time: '+new Date(info.time).toISOString());
+   if(!eligibleTime({...a,...info},a.windowStart,a.windowEnd))return reject('Outside hourly window',a,'Original source time: '+new Date(info.time).toISOString());
    if(similarity(a.title,info.title)<.45)return reject('Source headline mismatch',a);
    const wire=[...html.matchAll(/<meta\b[^>]*>/gi)].some(m=>{const x=attributes(m[0]);return /author|byline/i.test(x.name||x.property||'')&&/\b(reuters|associated press|pti|afp|bloomberg|press trust of india)\b/i.test(x.content||'')});
    return {...a,...info,author:info.author||a.feedAuthor||'',url:finalURL,label:host,wire};
  }));
  for(const [j,r] of verified.entries()){if(r.status==='rejected'){const msg=String(r.reason?.message||'');if(msg==='Resource budget exhausted'){deferred.push({...candidates[i+j],queuedAt:candidates[i+j].queuedAt||now});continue;}if((candidates[i+j].attempts||0)<2&&!/^HTTP (403|404|410)$/.test(msg))retry.push({...candidates[i+j],queuedAt:candidates[i+j].queuedAt||now,attempts:(candidates[i+j].attempts||0)+1});reject('Source fetch failed',candidates[i+j],/^HTTP \d{3}$/.test(msg)?msg:(r.reason?.name||'Fetch error'));}else if(r.value)items.push(r.value);}
  }
+ await env.BUCKET.put('auto-v81-source-health.json',JSON.stringify(nextHealth));
  const remaining=[...retry,...deferred];status.deferredCandidates=remaining.length;status.fetchBudgetRemaining=budget.remaining;status.verifiedDocuments=items.length;
  const safe=[];
  const finish=async()=>{status.deferredCandidates=remaining.length;await env.BUCKET.put('auto-v5-pending.json',JSON.stringify(remaining.map(a=>queueStamp(a,now))));if(discovery)await env.BUCKET.put('auto-v8-checkpoint.json',JSON.stringify({end}));};
  for(const a of items.filter(x=>domain(x.url,PRIMARY))){
+   if(highRisk(a)){reject('High-risk primary claim requires independent review',a);continue;}
+   if(!sufficient(a)){reject('Insufficient accessible primary information',a);continue;}
    if(!classifyCandidate(a,domain(a.url,PRIMARY))){reject('Primary headline not classified',a);continue;}
    if(editorialScore(a,now)<75){reject('Editorial score below threshold',a);continue;}
    const s=story(a,now);if(!s){reject('Primary story validation failed',a);continue;}
@@ -253,14 +271,14 @@ async function runBatch(env,ctx,now,discovery){
    if([...old,...safe].some(s=>similarity(s[2],a.title)>=.65&&nums(s[2])===nums(a.title))){reject('Duplicate event',a);continue;}
    const confirm=evidencePool.find(b=>corroborates(a,b));
    const evidence=(a.description||'')+' '+(a.body||'');
-   const disputed=/\b(?:anonymous|alleged|alleges|unconfirmed|sources say|reportedly|claims?)\b/i.test(a.title);
-   a.reportingVerified=(!!a.author || (a.feed && !a.feedOnly && recent(a.time,now))) && ((a.body||'').length>=200 || (!!a.author && (a.description||'').length>=180)) && similarity(a.title,evidence.slice(0,1200))>=.12 && !disputed;
-   if(!confirm&&!a.reportingVerified){if((a.evidenceAttempts||0)<2)remaining.push({...a,body:undefined,evidenceAttempts:(a.evidenceAttempts||0)+1});reject('Insufficient attributed reporting or corroboration',a);continue;}
+   const disputed=highRisk(a);
+   a.reportingVerified=!disputed && sufficient(a);
+   if((disputed&&!confirm)||(!disputed&&!a.reportingVerified)){if((a.evidenceAttempts||0)<3)remaining.push({...a,body:undefined,evidenceAttempts:(a.evidenceAttempts||0)+1});reject(disputed?'Tier 3 requires independent corroboration':'Insufficient accessible reporting',a);continue;}
    if(editorialScore(a,now)<75){reject('Editorial score below threshold',a);continue;}
    const s=story(a,now,confirm);if(!s){reject('Secondary story validation failed',a);continue;}
    if(duplicate(s,[...old,...safe])){reject('Duplicate event',a);continue;}safe.push(s);
  }
- status.secondaryAccepted=safe.filter(s=>/^(Verified reporting|Corroborated reporting)/.test(s[5])).length;
+ status.secondaryAccepted=safe.filter(s=>/^(Trusted publisher reporting|Corroborated reporting)/.test(s[5])).length;
  if(discovery){await finish();return writeStatus(env,{...status,state:'Discovery complete; awaiting verification'});}
  if(!safe.length){await finish();return writeStatus(env,{...status,state:status.errors.length?'No verified new material events; some sources unavailable':'No verified new material events'});}
  let latest=(await read(env))?.stories||[],history=(await archiveRead(env)).stories||[],gone=await readJSON(env,'expired-event-index-v1.json',[]);
