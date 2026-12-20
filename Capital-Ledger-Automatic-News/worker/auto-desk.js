@@ -156,7 +156,7 @@ function classifyCandidate(a,host){
  if(/\b(?:vehicle|automobile|manufactur|industry|bank|energy|export|import)/i.test(context)&&/\b(?:safety norms|regulation|regulatory|compliance|anti-dumping duty|mandatory standards)\b/i.test(context))return ['Economy','Regulation',null,'Monitor compliance costs, implementation dates and sector exposure.'];
  return null;
 }
-async function limitedText(r,limit=400000){if(!r.body)return '';const rd=r.body.getReader(),dec=new TextDecoder();let size=0,out='';try{while(size<limit){const {done,value}=await rd.read();if(done)break;size+=value.length;out+=dec.decode(value,{stream:true});}return out+dec.decode()}finally{try{await rd.cancel()}catch{}}}
+async function limitedText(r,limit=400000){if(!r.body)return '';const rd=r.body.getReader(),dec=new TextDecoder();let size=0,out='';try{while(size<limit){const {done,value}=await rd.read();if(done)break;const chunk=value.subarray(0,limit-size);size+=chunk.length;out+=dec.decode(chunk,{stream:true});}return out+dec.decode()}finally{try{await rd.cancel()}catch{}}}
 async function fetchSafe(u,budget){for(let n=0;n<=2;n++){if(!url(u))throw Error('disallowed source');if(budget){if(budget.remaining<=0)throw Error('Resource budget exhausted');budget.remaining--;}let r=await fetch(u,{redirect:'manual',signal:AbortSignal.timeout(12000),headers:{Accept:'text/html, application/rss+xml, application/xml, text/xml, */*'}});if(r.status>=300&&r.status<400){let next=r.headers.get('location');if(!next)throw Error('redirect missing target');try{await r.body?.cancel()}catch{};u=new URL(next,u).href;continue;}if(!r.ok){try{await r.body?.cancel()}catch{}throw Error('HTTP '+r.status);}return {response:r,url:url(u)}}throw Error('too many redirects')}
 function attributes(tag){let a={};for(let m of tag.matchAll(/([\w:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/g))a[m[1].toLowerCase()]=m[2]??m[3]??m[4];return a}
 export function articleInfo(html,host=''){
@@ -260,7 +260,7 @@ async function writeStatus(env,status,updates=[]){
  const other=await readJSON(env,'independent-research-'+(status.phase==='discovery'?'verification':'discovery')+'.json',null);
  const prev=await readJSON(env,'independent-research-status.json',null);
  const same=prev?.window?.end===status.window?.end&&prev.mode===status.mode;
- const hourly=status.phase==='discovery'?{published:0,processed:0,batches:0,rejections:{}}:{...(same?prev.hourly:null)};
+ const hourly=same?{...prev.hourly}:{published:0,processed:0,batches:0,rejections:{}};
  if(status.phase==='verification'){hourly.published=(hourly.published||0)+status.newStories;hourly.processed=(hourly.processed||0)+(status.verifiedDocuments||0);hourly.batches=(hourly.batches||0)+1;hourly.rejections={...(hourly.rejections||{})};for(const [k,v] of Object.entries(status.rejections))hourly.rejections[k]=(hourly.rejections[k]||0)+v;}
  if(status.phase==='verification'){
   hourly.attempts=(hourly.attempts||0)+status.attemptedURLs.length;
@@ -272,16 +272,18 @@ async function writeStatus(env,status,updates=[]){
  hourly.feedOnly=(hourly.feedOnly||0)+(status.feedOnly||0)
  hourly.remaining=status.deferredCandidates
  hourly.rejected=Object.values(hourly.rejections).reduce((a,b)=>a+b,0)
- const combined={...status,hourly,discovery:status.phase==='discovery'?status:(other?.window?.end===status.window?.end?other:null),verification:status.phase==='verification'?status:(other?.window?.end===status.window?.end?other:null)};
- const entries=[...updates,[phaseKey,JSON.stringify(status)],['independent-research-status.json',JSON.stringify(combined)]]
+ const previousDiscovery=status.phase==='discovery'&&same?await readJSON(env,phaseKey,null):null;
+ const discoveryStatus=previousDiscovery?.window?.end===status.window?.end?{...status,sources:[...previousDiscovery.sources,...status.sources],errors:[...previousDiscovery.errors,...status.errors],primaryCandidates:previousDiscovery.primaryCandidates+status.primaryCandidates,secondaryLeads:previousDiscovery.secondaryLeads+status.secondaryLeads,tavilyReserved:(previousDiscovery.tavilyReserved||0)+status.tavilyReserved,tavilyNote:status.tavilyReserved?status.tavilyNote:previousDiscovery.tavilyNote||status.tavilyNote,market:{...previousDiscovery.market,...status.market}}:status;
+ const combined={...status,hourly,discovery:status.phase==='discovery'?discoveryStatus:(other?.window?.end===status.window?.end?other:null),verification:status.phase==='verification'?status:(other?.window?.end===status.window?.end?other:null)};
+ const entries=[...updates,[phaseKey,JSON.stringify(status.phase==='discovery'?discoveryStatus:status)],['independent-research-status.json',JSON.stringify(combined)]]
  if(env.BUCKET.putMany)await env.BUCKET.putMany(entries)
  else for(const [k,v] of entries)await env.BUCKET.put(k,v)
  return combined;
 }
 function queueStamp(a,now){return {...a,queuedAt:Number.isFinite(a.queuedAt)&&a.queuedAt>0?a.queuedAt:now};}
 
-async function runBatch(env,ctx,now,discovery){
- let status={at:new Date(now).toISOString(),state:'checking',mode:'V9.4 Trust-tier source-only (no AI)',phase:discovery?'discovery':'verification',newStories:0,sources:[],errors:[],rejections:{},primaryCandidates:0,secondaryLeads:0,secondaryAccepted:0};
+async function runBatch(env,ctx,now,discovery,plan={}){
+ let status={at:new Date(now).toISOString(),state:'checking',mode:'V9.5 CPU-bounded Trust-tier source-only (no AI)',phase:discovery?'discovery':'verification',newStories:0,sources:[],errors:[],rejections:{},primaryCandidates:0,secondaryLeads:0,secondaryAccepted:0};
  status.rejectionDetails=[];status.attemptedURLs=[];status.accepted=[];
  const examined=await readJSON(env,'auto-v94-examined.json',{}),decisions={}
  const signature=a=>{
@@ -300,35 +302,40 @@ async function runBatch(env,ctx,now,discovery){
  try{
  const hour=Math.floor(now/HOUR), end=hour*HOUR;
  const start=end-2*HOUR;
- const budget={remaining:Math.max(25,Math.min(45,Number(env.AUTO_FETCH_BUDGET)||45))};
+ const budget={remaining:Math.max(3,Math.min(12,Number(env.AUTO_FETCH_BUDGET)||12))};
  const health=await readJSON(env,'auto-v81-source-health.json',{});
  const nextHealth={...health};
  status.window={start:new Date(start).toISOString(),end:new Date(end).toISOString()};
- let old=[...((await read(env))?.stories||[]),...((await archiveRead(env)).stories||[]),...await readJSON(env,'expired-event-index-v1.json',[])];
+ let old=discovery?[]:[...((await read(env))?.stories||[]),...((await archiveRead(env)).stories||[]),...await readJSON(env,'expired-event-index-v1.json',[])];
  const feedStats={}
- let jobs=(discovery?[...FEEDS,...NEWS_FEEDS]:[]).filter(([label])=>{if(Number(health[label]?.retryAt)>now){status.errors.push(label+' temporarily backed off');return false;}return true;}).map(([label,u])=>({label,work:async()=>{let {response,url:feedURL}=await fetchSafe(u,budget),body=await limitedText(response);if(!/<(?:rss|rdf:RDF|feed)\b/i.test(body))throw Error('not RSS');return feedItems(body,label,now,feedStats[label]={}).map(a=>({...a,feed:family(domain(feedURL,[...PRIMARY,...NEWS]))===family(domain(a.url,[...PRIMARY,...NEWS]))&&family(domain(u,[...PRIMARY,...NEWS]))===family(domain(feedURL,[...PRIMARY,...NEWS]))}))}}));
+ let jobs=(discovery?plan.feeds||[]:[]).filter(([label])=>{if(Number(health[label]?.retryAt)>now){status.errors.push(label+' temporarily backed off');return false;}return true;}).map(([label,u])=>({label,work:async()=>{let {response,url:feedURL}=await fetchSafe(u,budget),body=await limitedText(response);if(!/<(?:rss|rdf:RDF|feed)\b/i.test(body))throw Error('not RSS');return feedItems(body,label,now,feedStats[label]={}).map(a=>({...a,feed:family(domain(feedURL,[...PRIMARY,...NEWS]))===family(domain(a.url,[...PRIMARY,...NEWS]))&&family(domain(u,[...PRIMARY,...NEWS]))===family(domain(feedURL,[...PRIMARY,...NEWS]))}))}}));
  status.tavilyReserved=0;
  if(!discovery)status.tavilyNote='Not scheduled in verification phase';
+ else if(!plan.search)status.tavilyNote='Search scheduled separately';
  else if(!env.TAVILY_API_KEY)status.tavilyNote='API key missing';
  else if(!await claimSearchHour(env,hour))status.tavilyNote='Hourly search already claimed';
  else if(!await reserveSearch(env,now))status.tavilyNote='Internal monthly cap reached or disabled';
  else {const primary=hour%4===0;status.tavilyReserved=1;status.tavilyNote='Request reserved';budget.remaining--;jobs.push({label:primary?'Tavily Primary':'Tavily Secondary',work:()=>search(env,now,primary,health)});}
  let results=[],found=[];for(let i=0;i<jobs.length;i+=4)results.push(...await Promise.allSettled(jobs.slice(i,i+4).map(j=>j.work())));
  for(let i=0;i<results.length;i++){let r=results[i],name=jobs[i].label;if(r.status==='fulfilled'){status.sources.push({name,...feedStats[name],count:r.value.length,needsPageTime:r.value.filter(x=>x.feed&&!Number.isFinite(x.time)).length});found.push(...r.value);if(name.startsWith('Tavily'))status.tavilyNote='Search succeeded: '+r.value.length+' usable leads';delete nextHealth[name];}else {status.errors.push(name+' unavailable '+String(r.reason?.message||'').slice(0,60));if(name.startsWith('Tavily')){const msg=String(r.reason?.message||'');status.tavilyNote=/^Tavily HTTP \d{3}$/.test(msg)?msg:'Tavily request or response failed';}if(!name.startsWith('Tavily')){const failures=(health[name]?.failures||0)+1;nextHealth[name]={failures,retryAt:now+Math.min(4,2**Math.min(2,failures-1))*HOUR};}}}
- if(discovery&&env.AUTO_MARKET!=='false'){
-  try{status.market=await collectMarket(env,now,budget,found)}
+ if(discovery&&plan.market&&env.AUTO_MARKET!=='false'){
+  try{status.market=await collectMarket(env,now,budget,found,plan.market)}
   catch{status.errors.push('Market refresh failed independently')}
  }
  const pending=await readJSON(env,'auto-v5-pending.json',[]);
  status.queueInput=Array.isArray(pending)?pending.length:0;
- for(const a of Array.isArray(pending)?pending:[]){
+ const queue=Array.isArray(pending)?pending:[];
+ const batchSize=Math.max(1,Math.min(4,Number(env.AUTO_BATCH_SIZE)||2));
+ const selected=discovery?[]:queue.slice(0,batchSize);
+ const untouched=discovery?queue:queue.slice(batchSize);
+ for(const a of selected){
    if(!a||typeof a!=='object'||typeof a.title!=='string'||typeof a.url!=='string'){reject('Invalid queue entry');continue;}
    if(!Number.isFinite(a.queuedAt)||a.queuedAt<=0||a.queuedAt>now){reject('Invalid queue timestamp',a);continue;}
    if(now-a.queuedAt>=RECOVERY||(Number.isFinite(a.time)&&now-a.time>=RECOVERY)){reject('Queue recovery expired',a);continue;}
    found.push({...a,carried:true});
  }
  found.sort((a,b)=>Number(!!b.carried)-Number(!!a.carried)||Number(!!b.feed)-Number(!!a.feed));
- const priorEvidence=(await readJSON(env,'auto-v9-evidence.json',[])).filter(x=>recent(x.time,now)&&x.pageMatched);
+ const priorEvidence=(discovery?[]:await readJSON(env,'auto-v9-evidence.json',[])).filter(x=>recent(x.time,now)&&x.pageMatched);
  const held=new Map(priorEvidence.filter(x=>x.waiting).map(x=>[x.url,x]));
  const used=new Set();
  status.uniqueCandidates=0;
@@ -339,9 +346,11 @@ async function runBatch(env,ctx,now,discovery){
    if(host==='sebi.gov.in'&&/\/enforcement\/recovery-proceedings\//i.test(a.url)&&/\bPAN\b|[a-z]{5}\d{4}[a-z]/i.test(a.title+' '+a.url))return reject('Individual recovery notice',a);
    if(/corporate filings|ratingdetails|stock tips|analyst calls|set to report|how to play/i.test(a.title))return reject('Directory, preview, opinion or routine data',a);
    if(held.has(a.url)&&[held.get(a.url).title,held.get(a.url).originalTitle].includes(a.title)&&(!a.feedDescription||held.get(a.url).feedDescription===a.feedDescription.slice(0,500)))return reject('Awaiting independent evidence',a);
-   if(old.some(s=>Number.isFinite(a.time)?sameEvent(s,a.title,a.url,dateTag(ist(a.time))):url(s[6])===a.url&&norm(s[2])===norm(a.title)))return reject('Previously published',a);
+   if(a.feed&&Number.isFinite(a.time)&&!a.carried&&!eligibleTime(a,start,end))return reject('Outside hourly window',a);
+   const candidateDay=Number.isFinite(a.time)?dateTag(ist(a.time)):null;
+   if(!discovery&&old.some(s=>candidateDay?sameEvent(s,a.title,a.url,candidateDay):url(s[6])===a.url&&norm(s[2])===norm(a.title)))return reject('Previously published',a);
    const cache=examined[a.url]
-   if(discovery&&!a.carried&&cache?.until>now&&cache.signature===signature(a)){
+   if(!a.carried&&cache?.until>now&&cache.signature===signature(a)){
     status.cacheHits=(status.cacheHits||0)+1
     return false
    }
@@ -351,13 +360,15 @@ async function runBatch(env,ctx,now,discovery){
    status.uniqueCandidates++;
    used.add(a.url);if(!Number.isFinite(a.windowStart)||!Number.isFinite(a.windowEnd)){a.windowStart=start;a.windowEnd=end;}return true;
  }).map(a=>queueStamp(a,now));
- eligible.sort((a,b)=>priority(b,now)-priority(a,now));
+ const ranked=eligible.map(a=>[a,priority(a,now)]).sort((a,b)=>b[1]-a[1]).map(x=>x[0]);
+ eligible.splice(0,eligible.length,...ranked);
  // No publisher quotas. Each outbound redirect also consumes the shared budget.
  const candidates=discovery?[]:eligible;
  status.primaryCandidates=eligible.filter(a=>domain(a.url,PRIMARY)).length;
- const deferred=discovery?eligible:[];
+ const queuedURLs=new Set(untouched.map(a=>a.url));
+ const deferred=discovery?[...untouched,...eligible.filter(a=>!queuedURLs.has(a.url))]:untouched;
  // Save work before verification so a terminated invocation can recover it.
- if(discovery)await env.BUCKET.put('auto-v5-pending.json',JSON.stringify(eligible));
+ // Queue and discovery cursor commit together in finish().
  status.secondaryLeads=found.filter(a=>domain(a.url,NEWS)).length;
  const items=[],retry=[];
  // Limit simultaneous outbound requests.
@@ -431,7 +442,7 @@ async function runBatch(env,ctx,now,discovery){
   for(const a of candidates)if(decisions[a.url])examined[a.url]={...decisions[a.url],signature:signature(a)}
   if(Object.keys(decisions).length)updates.push(['auto-v94-examined.json',JSON.stringify(Object.fromEntries(Object.entries(examined).filter(([,x])=>x.until>now).sort((a,b)=>b[1].until-a[1].until).slice(0,2000)))])
   if(!discovery)updates.push(['auto-v5-pending.json',JSON.stringify(remaining.map(a=>queueStamp(a,now)))])
-  else updates.push(['auto-v8-checkpoint.json',JSON.stringify({end})])
+  else {updates.push(['auto-v5-pending.json',JSON.stringify(remaining.map(a=>queueStamp(a,now)))],['auto-v95-discovery.json',JSON.stringify({end,next:plan.next})]);if(plan.done)updates.push(['auto-v8-checkpoint.json',JSON.stringify({end})]);}
   return writeStatus(env,{...result,deferredCandidates:remaining.length},updates)
  };
  for(const a of items.filter(x=>domain(x.url,PRIMARY))){
@@ -449,7 +460,8 @@ async function runBatch(env,ctx,now,discovery){
  // Revisit held claims only when a different publisher supplies new evidence.
  for(const a of [...secondaries,...[...held.values()].filter(x=>!secondaries.some(y=>y.url===x.url)&&items.some(y=>corroborates(x,y)))]){
    if(!classifyCandidate(a,domain(a.url,NEWS))){reject('Secondary headline not classified',a);continue;}
-   if([...old,...safe].some(s=>sameEvent(s,a.title,a.url,dateTag(ist(a.time))))){a.waiting=false;reject('Duplicate event',a);continue;}
+   const candidateDay=Number.isFinite(a.time)?dateTag(ist(a.time)):a.releaseDay?dateTag(a.releaseDay):null;
+   if([...old,...safe].some(s=>sameEvent(s,a.title,a.url,candidateDay))){a.waiting=false;reject('Duplicate event',a);continue;}
    const disputed=highRisk(a)||a.waiting;
    const confirm=disputed?evidencePool.find(b=>!b.waiting&&corroborates(a,b)):null;
    if(disputed&&!confirm){a.waiting=true;reject('Tier 3 requires independent corroboration',a);continue;}
@@ -465,7 +477,7 @@ async function runBatch(env,ctx,now,discovery){
   status.awaitingCorroboration=cache.filter(x=>x.waiting).length;
  }
  status.secondaryAccepted=safe.filter(s=>/^(Trusted publisher reporting|Corroborated reporting)/.test(s[5])).length;
- if(discovery){return await finish({...status,state:remaining.length?'Discovery complete; awaiting verification':status.errors.length?'No new candidates, some sources unavailable':'No new candidates this hour'});}
+ if(discovery){status.discoveryProgress={completed:plan.next,total:plan.total};return await finish({...status,state:remaining.length?'Discovery complete; awaiting verification':status.errors.length?'No new candidates, some sources unavailable':'No new candidates this hour'});}
  if(!safe.length){return await finish({...status,state:status.rejections['Source fetch failed']&&!items.length?'All attempted sources unavailable':status.errors.length?'No verified new material events; some sources unavailable':'No verified new material events'});}
  let latest=(await read(env))?.stories||[],history=(await archiveRead(env)).stories||[],gone=await readJSON(env,'expired-event-index-v1.json',[]);
  let fresh=safe.filter(s=>!duplicate(s,[...latest,...history,...gone]));
@@ -481,6 +493,13 @@ async function runBatch(env,ctx,now,discovery){
  }catch(e){console.error('Source-only research pipeline failed:',e?.name||'Error');return writeStatus(env,{...status,newStories:0,accepted:[],deferredCandidates:(await readJSON(env,'auto-v5-pending.json',[])).length,state:'Research failed; no success claimed',errors:[...status.errors,'Storage/publication or readback failed; inspect private Worker logs']});}
 }
 
+export function discoveryPlans(env){
+ const feeds=[...FEEDS,...NEWS_FEEDS], plans=[];
+ for(let i=0;i<feeds.length;i+=6)plans.push({feeds:feeds.slice(i,i+6)});
+ plans.push({search:true});
+ if(env.AUTO_MARKET!=='false')plans.push({market:['indices','flows']},{market:['equities','filings']});
+ return plans;
+}
 // Schedule every five minutes. Atomic lease serializes discovery and verification.
 export async function runAuto(env,ctx,now=Date.now()){
  if(env.AUTO_PUBLISH!=='true')return {state:'Setup required: enable AUTO_PUBLISH'};
@@ -491,7 +510,13 @@ export async function runAuto(env,ctx,now=Date.now()){
  const end=Math.floor(now/HOUR)*HOUR;
  const checkpoint=await readJSON(env,'auto-v8-checkpoint.json',null);
  const discovery=Number(checkpoint?.end)!==end;
- if(discovery)return await runBatch(env,ctx,now,true);
+ if(discovery){
+  const state=await readJSON(env,'auto-v95-discovery.json',null);
+  const plans=discoveryPlans(env);
+  const i=state?.end===end?state.next:0;
+  if(i<plans.length)return await runBatch(env,ctx,now,true,{...plans[i],next:i+1,total:plans.length,done:i+1===plans.length});
+ }
+
  const pending=await readJSON(env,'auto-v5-pending.json',[]);
  if(!pending.length)return {state:'No pending verification',newStories:0};
  return await runBatch(env,ctx,now,false);

@@ -96,9 +96,9 @@ async function dataAt(url,isXML=false){
  }}finally{await rd.cancel().catch(()=>{})}
  text+=dec.decode();return isXML?text:JSON.parse(text)
 }
-export async function collectMarket(env,now,budget,found){
+export async function collectMarket(env,now,budget,found,kinds=Object.keys(endpoints)){
  const status={}
- for(const [kind,url] of Object.entries(endpoints)){
+ for(const [kind,url] of Object.entries(endpoints).filter(([kind])=>kinds.includes(kind))){
   if(budget.remaining<1){status[kind]='Budget deferred';continue}
   budget.remaining--
   try{

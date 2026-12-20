@@ -128,7 +128,7 @@ export default {
  },
  async scheduled(event,env,ctx){
   env=withStorage(env);
-  try{await desk(env,ctx)}catch(e){await env.BUCKET.put('independent-research-error.json',JSON.stringify({at:new Date().toISOString(),error:e.message}))}
-  finally{if(new Date(event.scheduledTime).getUTCMinutes()===0){try{if(env.TELEGRAM_ENABLED==='true')await processTelegram(env);else await pruneArticles(env)}catch(e){await env.BUCKET.put('independent-maintenance-error.json',JSON.stringify({at:new Date().toISOString(),error:'Maintenance failed'}))}}}
+  try{if(new Date(event.scheduledTime).getUTCMinutes()!==55)await desk(env,ctx)}catch(e){await env.BUCKET.put('independent-research-error.json',JSON.stringify({at:new Date().toISOString(),error:e.message}))}
+  finally{if(new Date(event.scheduledTime).getUTCMinutes()===55){try{if(env.TELEGRAM_ENABLED==='true')await processTelegram(env);else await pruneArticles(env)}catch(e){await env.BUCKET.put('independent-maintenance-error.json',JSON.stringify({at:new Date().toISOString(),error:'Maintenance failed'}))}}}
  }
 };
