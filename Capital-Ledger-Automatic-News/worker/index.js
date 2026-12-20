@@ -1,3 +1,4 @@
+import {appAsset,decorate} from './pwa.js';
 import {runAuto} from './auto-desk.js';
 import {guard,accountBar} from './auth.js';
 import {withStorage} from './storage.js';
@@ -45,6 +46,7 @@ async function applyDraft(env,ctx,draft){
 export default {
  async fetch(req,env,ctx){
   env=withStorage(env);
+  const asset=await appAsset(req,core,env,ctx);if(asset)return asset;
   const access=await guard(req,env); if(access.response)return access.response;
   const principal=access.principal,u=new URL(req.url);
   if(u.pathname==='/desk-review'&&req.method==='GET')return new Response(`<!doctype html><html lang="en"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Research review</title><style>body{max-width:850px;margin:32px auto;padding:0 18px;font:16px system-ui;background:#f6f8f7;color:#152b24}button{font:inherit;padding:10px 15px;background:#153e32;color:white;border:0;border-radius:8px;margin:4px}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:white;padding:16px;border:1px solid #ddd;border-radius:10px}a{color:#155d49}</style><a href="/">Back to The Capital Ledger</a><h1>Independent research review</h1><p>Hourly discovery and verification run automatically. The totals cover all batches this hour. Source health and exchange observations appear under discovery.</p><button id="run">Check this hour</button><button id="reload">Refresh status</button><p id="status" role="status"></p><pre id="draft"></pre><script>const status=document.getElementById('status'),draft=document.getElementById('draft');async function load(){let r=await fetch('/api/independent/status');const data=await r.json();status.textContent='Published this hour '+(data.hourly?.published||0)+' · Pending '+(data.hourly?.remaining||0)+' · '+data.state;draft.textContent=JSON.stringify(data,null,2)}async function action(path){status.textContent='Working…';try{const r=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});const d=await r.json();if(!r.ok)throw Error(d.error||'Request failed');await load();if(d.state)status.textContent+=' · '+d.state}catch(e){status.textContent=e.message}}document.getElementById('run').onclick=()=>action('/api/independent/research');document.getElementById('reload').onclick=load;load()</script></html>`,{headers:{'Content-Type':'text/html;charset=utf-8','Cache-Control':'no-store','X-Frame-Options':'DENY'}});
@@ -66,7 +68,7 @@ export default {
   if (u.pathname === '/' && req.method === 'GET' &&
     res.headers.get('Content-Type')?.includes('text/html')) {
 
-  const page = accountBar(await res.text(), principal);
+  const page = decorate(accountBar(await res.text(), principal));
 
   const researchPanel = `<script>
     (() => {
