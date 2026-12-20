@@ -1,3 +1,4 @@
+import {atomic} from './storage.js';
 export const OWNER='independent-owner-v1';
 const COOKIE='__Host-ledger_session', TTL=7*86400;
 const enc=new TextEncoder();
@@ -79,11 +80,18 @@ async function admin(req,env){
   else if(a==='revoke')await sql(env,'UPDATE ledger_users SET generation=generation+1 WHERE id=?',id).run();
   else return deny();
   await sql(env,'DELETE FROM ledger_sessions WHERE user_id=?',id).run();
+  if(a!=='enable'){
+   const user=await hash(id)
+   await atomic(env,async tx=>{
+    const key='push-subscriptions-v1.json',obj=await tx.BUCKET.get(key)
+    if(obj){const list=await obj.json();await tx.BUCKET.put(key,JSON.stringify(list.filter(x=>x.user!==user)))}
+   })
+  }
  }
  if(password)return page('Account credentials',`<p>Shown once. Share privately; do not post publicly.</p><section><p>Username: <code>${esc(username)}</code></p><p>Password: <code>${esc(password)}</code></p></section><a href="/admin">Done</a>`);
  return redirect('/admin');
 }
-const viewGet=new Set(['/','/api/edition','/api/archive','/api/intelligence','/api/market-reports','/api/saved','/api/preferences','/api/notifications','/api/push/key','/ledger-sw.js','/ledger-icon.svg','/ledger-icon-192.png','/ledger-icon-512.png','/manifest.webmanifest']);
+const viewGet=new Set(['/','/api/independent/status','/api/edition','/api/archive','/api/intelligence','/api/market-reports','/api/saved','/api/preferences','/api/notifications','/api/push/key','/ledger-sw.js','/ledger-icon.svg','/ledger-icon-192.png','/ledger-icon-512.png','/manifest.webmanifest']);
 const viewPost=new Set(['/api/saved','/api/preferences','/api/notifications/read','/api/push/subscribe','/api/push/unsubscribe','/api/push/test']);
 export async function guard(req,env){
  const u=new URL(req.url);

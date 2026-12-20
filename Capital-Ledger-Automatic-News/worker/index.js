@@ -47,8 +47,13 @@ export default {
   env=withStorage(env);
   const access=await guard(req,env); if(access.response)return access.response;
   const principal=access.principal,u=new URL(req.url);
-  if(u.pathname==='/desk-review'&&req.method==='GET')return new Response(`<!doctype html><html lang="en"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Research review</title><style>body{max-width:850px;margin:32px auto;padding:0 18px;font:16px system-ui;background:#f6f8f7;color:#152b24}button{font:inherit;padding:10px 15px;background:#153e32;color:white;border:0;border-radius:8px;margin:4px}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:white;padding:16px;border:1px solid #ddd;border-radius:10px}a{color:#155d49}</style><a href="/">Back to The Capital Ledger</a><h1>Independent research review</h1><p>Automatic hourly source-gated news research. Check the status below; unverified candidates are skipped. Detailed market reports and intelligence remain separate.</p><button id="run">Check this hour</button><button id="reload">Refresh status</button><p id="status" role="status"></p><pre id="draft"></pre><script>const status=document.getElementById('status'),draft=document.getElementById('draft');async function load(){let r=await fetch('/api/independent/status');status.textContent=JSON.stringify(await r.json());r=await fetch('/api/independent/draft');draft.textContent=JSON.stringify(await r.json(),null,2)}async function action(path){status.textContent='Working…';try{const r=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});const d=await r.json();if(!r.ok)throw Error(d.error||'Request failed');await load();status.textContent=JSON.stringify(d)}catch(e){status.textContent=e.message}}document.getElementById('run').onclick=()=>action('/api/independent/research');document.getElementById('reload').onclick=load;load()</script></html>`,{headers:{'Content-Type':'text/html;charset=utf-8','Cache-Control':'no-store','X-Frame-Options':'DENY'}});
-  if(u.pathname==='/api/independent/status')return json(await readJSON(env,'independent-research-status.json',{state:'not run'}));
+  if(u.pathname==='/desk-review'&&req.method==='GET')return new Response(`<!doctype html><html lang="en"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Research review</title><style>body{max-width:850px;margin:32px auto;padding:0 18px;font:16px system-ui;background:#f6f8f7;color:#152b24}button{font:inherit;padding:10px 15px;background:#153e32;color:white;border:0;border-radius:8px;margin:4px}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:white;padding:16px;border:1px solid #ddd;border-radius:10px}a{color:#155d49}</style><a href="/">Back to The Capital Ledger</a><h1>Independent research review</h1><p>Hourly discovery and verification run automatically. The totals cover all batches this hour. Source health and exchange observations appear under discovery.</p><button id="run">Check this hour</button><button id="reload">Refresh status</button><p id="status" role="status"></p><pre id="draft"></pre><script>const status=document.getElementById('status'),draft=document.getElementById('draft');async function load(){let r=await fetch('/api/independent/status');const data=await r.json();status.textContent='Published this hour '+(data.hourly?.published||0)+' · Pending '+(data.hourly?.remaining||0)+' · '+data.state;draft.textContent=JSON.stringify(data,null,2)}async function action(path){status.textContent='Working…';try{const r=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});const d=await r.json();if(!r.ok)throw Error(d.error||'Request failed');await load();if(d.state)status.textContent+=' · '+d.state}catch(e){status.textContent=e.message}}document.getElementById('run').onclick=()=>action('/api/independent/research');document.getElementById('reload').onclick=load;load()</script></html>`,{headers:{'Content-Type':'text/html;charset=utf-8','Cache-Control':'no-store','X-Frame-Options':'DENY'}});
+  if(u.pathname==='/api/independent/status'){
+   const data=await readJSON(env,'independent-research-status.json',{state:'not run'})
+   const published=data.hourly?.published||0
+   const summary={at:data.at,mode:data.mode,state:data.state,hourly:{published,remaining:data.hourly?.remaining??data.deferredCandidates??0}}
+   return json(principal.owner?data:summary)
+  }
   if(u.pathname==='/api/independent/draft'&&req.method==='GET')return json(await readJSON(env,'independent-draft.json',{}));
   if(u.pathname==='/api/independent/publish'&&req.method==='POST'){
    const d=await readJSON(env,'independent-draft.json',null);if(!d)return json({error:'No draft'},404);
@@ -96,7 +101,8 @@ export default {
             : 'Not recorded yet';
 
           check.textContent = 'Last research check: ' + time +
-            (data.state ? ' | ' + data.state : '');
+            ' | Published this hour ' + (data.hourly?.published||0) +
+            ' | Pending ' + (data.hourly?.remaining||0) + (data.state ? ' | Latest batch · ' + data.state : '');
 
         } catch {
           check.textContent = 'Research status unavailable';
