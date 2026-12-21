@@ -156,7 +156,18 @@ async function fetchCloses(now,budget){
  if(budget.remaining<2)throw Error('Budget deferred')
  budget.remaining-=2
  const [members,prices]=await Promise.all([dataAt(endpoints.equities,'csv',budget),dataAt(url,'csv',budget)])
- return {source:{url,label:'NSE daily closing prices · '+day},membership:endpoints.equities,rows:closePrices(members,prices,day)}
+ const rows=closePrices(members,prices,day),known=new Set(rows.map(r=>r.ticker))
+ const lines=prices.trim().split(/\r?\n/),vi=csvLine(lines.shift()).indexOf('TTL_TRD_QNTY')
+ for(const line of lines){
+  const c=line.split(',').map(x=>x.trim()),[ticker,series,date]=c
+  if(series!=='EQ'||!ticker||known.has(ticker)||calendar(date)!==day)continue
+  const price=number(c[8]),prior=number(c[3]),volume=number(c[vi])
+  if(!(price>0&&prior>0&&volume>0))continue
+  rows.push({ticker,company:ticker,price,volume,change:(price/prior-1)*100,asOf:day,dayOnly:true})
+  known.add(ticker)
+ }
+ const indices=Object.fromEntries((index.data||[]).map(x=>[x.index||x.indexSymbol,number(x.percentChange)]).filter(([k,v])=>k?.startsWith('NIFTY ')&&Number.isFinite(v)))
+ return {indices,source:{url,label:'NSE daily closing prices · '+day},membership:endpoints.equities,rows}
 }
 export async function collectMarket(env,now,budget,found,kinds=Object.keys(endpoints)){
  const status={}
@@ -182,6 +193,13 @@ export async function collectMarket(env,now,budget,found,kinds=Object.keys(endpo
     await atomic(env,async tx=>{
      const prev=await readJSON(tx,'nse-companies-v94.json',null)
      if(prev&&rows[0].asOf<prev.rows[0].asOf)throw Error('No current quotes')
+     const old=new Map((prev?.rows||[]).map(r=>[r.ticker,r]))
+     for(const r of rows){
+      const prior=old.get(r.ticker)
+      if(!prior)continue
+      const base=prior.asOf===r.asOf?prior.previousVolume:prior.volume
+      if(base>0)r.previousVolume=base
+     }
      if(JSON.stringify(prev?.rows)!==JSON.stringify(rows)){
       if(prev)await tx.BUCKET.put('v10-history/equities/'+crypto.randomUUID(),JSON.stringify(prev))
       await tx.BUCKET.put('nse-companies-v94.json',JSON.stringify(data))
