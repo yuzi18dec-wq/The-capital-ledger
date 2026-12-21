@@ -42,7 +42,16 @@ export function brief(title,...details){
  let summary=detail?.replace(/^.{1,130}? has informed the (?:stock )?exchange (?:about|regarding) ['"]?(?:intimation regarding )?/i,'').replace(/['"]\.?$/,'').replace(/\bMTPA\b/gi,'million tonnes a year').replace(/\bYoY\b/gi,'year on year').replace(/\bQoQ\b/gi,'from the previous quarter')
  let impact='',risk=''
  const explain=(effect,downside)=>{impact=effect;risk=downside}
- if(editorial(title).debt){
+ if(/\b(?:cyber ?fraud|cyberattack|bank fraud|siphoning|data breach)\b/i.test(title)){
+  summary||=title
+  explain('Recoveries and reimbursement obligations determine the eventual cost.','The amount involved may differ from the final loss. Affected accounts may require additional controls.')
+ }else if(/\b(?:begin|start|commence|begins|starts|commences) (?:commercial )?production\b/i.test(title)){
+  summary||=title
+  explain('The project could bring orders for equipment suppliers before production starts.','Delays in construction or funding could push back output and sales.')
+ }else if(/\bipo\b.*\b(?:blueprint|lessons?|case study)\b/i.test(title)){
+  summary||=title
+  explain('This compares an earlier listing with future investments.','The earlier listing cannot predict returns on other investments.')
+ }else if(editorial(title).debt){
   summary||=title
   explain('New borrowing can fund operations or replace existing debt.','Interest costs and repayment dates matter. Refinancing may leave total debt unchanged.')
  }else if(/declaration of NAV\b/i.test(title)){
@@ -158,6 +167,10 @@ export function presentEdition(data,cache={}){
   if(Array.isArray(s)&&directory(s[6])&&!s[5].includes('Directory only'))s=[...s.slice(0,5),s[5]+' · Directory only',...s.slice(6)]
   if(!Array.isArray(s)||!s[1]?.includes(' | tier='))return s
   if(s[4].includes('\nRisk: ')){
+   if(/^(?:Market impact: Unclear|Market impact: Only new shares)/.test(s[4])&&/\b(?:cyber ?fraud|cyberattack|bank fraud|siphoning|data breach|(?:begin|start|commence|begins|starts|commences) (?:commercial )?production|ipo\b.*\b(?:blueprint|lessons?|case study))\b/i.test(s[2])){
+    const impact=checkedBrief(s[2],s[3].replace(/^Summary: /,''))[1]
+    return [...s.slice(0,4),impact+(s[4].match(/ (?:Independent report|Also reported by) .+$/)?.[0]||''),...s.slice(5)]
+   }
    if(!/could grow sales with new capacity|does not establish|gives no order value/.test(s[4]+s[3]))return s
    const raw=s[3].replace(/^Summary: /,'')
    const pair=brief(s[2],/^(Headline only|The company reported a new order\. The feed gives no order value)/.test(raw)?'':raw)
@@ -232,7 +245,7 @@ export function editorial(title, tier=2, age=0){
  const routine=notice&&!urgent&&!decision&&!funding
  const broad=/\b(?:inflation|gdp|monetary policy|rate (?:cut|hike)|interest rates?|tariffs?|sanctions?|fiscal deficit|union budget|central bank|federal reserve|rbi|sebi|currency|rupee|crude oil|brent|nifty|sensex|nasdaq|treasury yields?)\b/i.test(t)
  const results=/\b(?:earnings|profits?|losses|sales|revenues?|financial results|guidance|credit rating|margin[s]?|exports?|imports?|production|funding|stake sale|stake in|ceo resign\w*)\b/i.test(t)
- const commentary=/\b(?:stocks? to buy|why you should|how to|top picks|should you|price target|multibagger|explained|preview|what to expect)\b/i.test(t)
+ const commentary=/\b(?:stocks? to buy|why you should|how to|top picks|should you|price target|multibagger|explained|preview|what to expect|blueprint|case study|lessons from)\b/i.test(t)
  const impact=routine?0:urgent||funding||decision?30:broad||results?25:10
  const reach=broad||urgent?25:funding||decision||results?20:5
  const evidence=Number(tier)===1?20:Number(tier)===2?17:14
