@@ -1,7 +1,7 @@
 // Extract only publisher sentences. Preserve amounts, attribution and qualifications.
 const normal=s=>s.toLowerCase().replace(/[^\p{L}\p{N}%₹$]+/gu,' ').trim()
 function excerpt(raw,title){
- const text=raw.replace(/&(?:rsquo|lsquo);/gi,"'").replace(/&(?:ldquo|rdquo);/gi,'"').replace(/&(?:nbsp|#160);/gi,' ').replace(/\s+/g,' ').trim()
+ const text=raw.split(/\s*\|\s*SUBJECT\s*:/i)[0].replace(/&#(?:8377|x20b9);/gi,'₹').replace(/&(?:rsquo|lsquo);/gi,"'").replace(/&(?:ldquo|rdquo);/gi,'"').replace(/&(?:nbsp|#160);/gi,' ').replace(/\s+/g,' ').trim()
  if(!text||/\|SUBJECT:|https?:\/\/|<[^>]+>|\b[A-Z]{5}\d{4}[A-Z]\b/i.test(text))return ''
  const parts=text.split(/(?<!\b(?:Dr|Mr|Mrs|Ms|Prof|Ltd|Inc|Rs|[A-Z])\.)(?<!\b[A-Z]\.[A-Z]\.)(?<=[.!?])\s+(?=[A-Z0-9"“₹$])/)
  const out=[]
@@ -16,10 +16,10 @@ function excerpt(raw,title){
 }
 export function brief(title,...details){
  const [issuer,subject]=title.split(' — ')
- const filing=subject&&issuer.length<110&&/limited|ltd\.?$|corp\.?$|industries$|bank$|technologies$/i.test(issuer)
+ const filing=subject&&issuer.length<110&&/limited|ltd\.?(?: \(\d+\))?$|corp\.?$|industries$|bank$|technologies$/i.test(issuer)
  const detail=details.filter(Boolean).map(x=>excerpt(x,title)).find(Boolean)
  const text=title+' '+(detail||'')
- const amount=title.match(/(?:₹|Rs\.?\s*|\$|USD\s+)[\d,.]+(?:\s*(?:crores?|cr|lakh|million|billion|trillion|mn|bn))?\b/i)?.[0]
+ const amount=(filing?text:title).match(/(?:₹|Rs\.?\s*|\$|USD\s+)[\d,.]+(?:\s*(?:crores?|cr|lakh|million|billion|trillion|mn|bn))?\b/i)?.[0]
  const company=filing?issuer:title.match(/^(.{2,65}?)\s+(?:to invest|invests|plans to invest|to spend|announces|has secured|wins|secures|reports|posts|acquires|raises)\b/i)?.[1]
  const subjectName=company||'The company'
  let summary=detail,impact=''
@@ -29,6 +29,9 @@ export function brief(title,...details){
  }else if(filing&&/newspaper (?:publication|advertisement)/i.test(subject)){
   summary||=issuer+' submitted a copy of a public notice published in the press.'
   impact='Republication alone does not change the financial terms of the original notice.'
+  }else if(filing&&/\b(?:investment in|capital expenditure|capacity expansion)\b/i.test(text)){
+  const facility=/pipe/i.test(text)?'pipe demand':/mill/i.test(text)?'mill utilisation':'demand for the additional output'
+  impact=issuer+' may incur costs before new capacity generates revenue. Returns on '+(amount?'the '+amount+' investment':'the project')+' depend on '+facility+' and operating margins.'
  }else if(/\b(?:layoffs?|job cuts?|cuts? jobs|cutting jobs)\b/i.test(title)){
   impact='Severance payments can raise near-term costs. Payroll savings depend on how many roles are eliminated and whether the company replaces them.'
  }else if(/\b(?:stock split|share split|bonus issue)\b/i.test(title)){
@@ -69,6 +72,13 @@ export function brief(title,...details){
   else if(/^stock market live:/i.test(title))summary=title.replace(/^stock market live:\s*/i,'').replace(/;/g,'.')+'.'
  }
  if(!summary)summary=filing?issuer+' filed “'+subject.replace(/-XBRL$/i,'')+'”. The listing provides no further detail.':'Headline only. The publisher supplied no additional summary.'
+ if(!impact&&detail){
+  const effect=detail.split(/(?<=[.!?])\s+/).find(x=>/\b(?:could|may|would|expected to|likely to|will) (?:raise|reduce|lower|increase|boost|cut|lift|weigh on|improve|hurt|support|expand|erode|hit)\b/i.test(x)&&/\b(?:revenue|earnings|costs?|margins?|demand|supply|debt|rates?|prices?|sales|capacity|profit|exports?|output)\b/i.test(x))
+  if(effect&&detail!==effect&&detail.endsWith(effect)&&detail.length-effect.length>45){
+    impact='The source reports: '+effect
+    summary=detail.slice(0,-effect.length).trim()
+  }
+ }
  if(!impact)impact=filing?'The '+issuer+' filing provides too little detail to estimate a financial effect.':'The report does not establish a specific effect on earnings, prices or borrowing costs.'
  return ['Summary: '+summary,'Market impact: '+impact]
 }
