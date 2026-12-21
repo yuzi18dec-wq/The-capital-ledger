@@ -280,7 +280,7 @@ async function inspect(a,budget,now){
  const releaseDay=info.days.length===1&&!Number.isFinite(info.time)?info.days[0]:null
  const conflict=info.dateConflict||info.days.length>1||info.days.some(d=>Number.isFinite(info.time)&&ist(info.time)!==d)
  return {...a,...info,url:finalURL,title:a.tier===3?info.title:a.title,releaseDay,dateConflict:conflict,
-  timestampEvidence:[...info.timestampEvidence,...(a.feedTimes||[])],pageMatched:!!info.title,checkedAt:now}
+  timestampEvidence:[...info.timestampEvidence,...(a.feedTimes||[])],pageTitle:info.title,pageMatched:!!info.title,checkedAt:now}
 }
 // Keep whole entries, bound both input and retained text, disclose incomplete scans.
 export async function bse11(response,now,stats){
@@ -419,7 +419,7 @@ async function cycle(env,ctx,now,expires){
  const health=state?.health||{}
  const cache=Object.fromEntries(Object.entries(state?.cache||{}).filter(([,v])=>v.until>now))
  const budget={remaining:12}
- const status={at:iso(now),hour,mode:'V11 source-only',phase:'continuous',window:{start:iso(now-WINDOW),end:iso(now)},
+ const status={at:iso(now),hour,mode:'V11.1 source-only',phase:'continuous',window:{start:iso(now-WINDOW),end:iso(now)},
   sources:[],errors:[],rejections:{},queueInput:pending.length,merged:0,cached:0,attempts:0,pageRequests:0,
   newStories:0,accepted:[],market:prev?.market||{},tavily:prev?.tavily||null}
  // Two feeds per tick. The cursor advances only with a successful commit.
@@ -514,6 +514,20 @@ async function cycle(env,ctx,now,expires){
  status.candidates=all.length
  status.health=health
  status.linkCheck=prev?.linkCheck
+ // Optional enrichment never gates trusted publication.
+ status.enrichment={attempted:0,matched:0,errors:[]}
+ for(const a of ready){
+  if(env.V10_EXECUTOR!=='worker'||budget.remaining<3||status.enrichment.attempted>=2)break
+  if(a.tier!==2||!a.feed||a.pageMatched||a.listing||/\.(pdf|xml|zip)($|\?)/i.test(a.url)||(a.feedDescription||'').length>90&&a.feedDescription!==a.title)continue
+  status.enrichment.attempted++
+  try{
+   const page=await inspect(a,budget,now)
+   if(!page.pageMatched||publisher(page.url)!==publisher(a.url)||page.dateConflict||Number.isFinite(page.time)&&Math.abs(page.time-a.time)>3600000||overlap(a.title,page.pageTitle)<.55||!(page.description||page.body)){
+    status.enrichment.errors.push('Insufficient matching metadata');continue
+   }
+   a.description=(page.description||page.body).slice(0,1200);status.enrichment.matched++
+  }catch(e){status.enrichment.errors.push(reason(e))}
+ }
  const probe=ready.find(a=>!a.pageMatched&&!a.listing&&a.feed)
  if(probe&&budget.remaining>=3&&env.V10_EXECUTOR==='worker'){
   const result={at:iso(now),url:probe.url}
@@ -616,6 +630,6 @@ async function cycle(env,ctx,now,expires){
   })
   if(ctx?.waitUntil)ctx.waitUntil(task);else await task
  }
- console.log(JSON.stringify({version:11,at:status.at,counts:outcome.record.hourly,fetches:status.fetches,errors:status.errors}))
+ console.log(JSON.stringify({version:11.1,at:status.at,counts:outcome.record.hourly,fetches:status.fetches,errors:status.errors}))
  return outcome.record
 }
