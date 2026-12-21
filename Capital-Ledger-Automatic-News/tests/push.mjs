@@ -1,0 +1,87 @@
+import assert from 'node:assert/strict'
+import {test} from 'node:test'
+import {sendPush} from '../worker/core.js'
+import {setup} from './db.mjs'
+import {hash,OWNER} from '../worker/auth.js'
+import worker from '../worker/index.js'
+const origin='https://example.test'
+const endpoint='https://fcm.googleapis.com/fcm/send/local-fixture'
+const te=new TextEncoder(),concat=(...a)=>new Uint8Array(Buffer.concat(a.map(x=>Buffer.from(x))))
+const base64=a=>Buffer.from(a).toString('base64url')
+const from64=s=>new Uint8Array(Buffer.from(s,'base64url'))
+const hkdf=async(secret,salt,info,len)=>new Uint8Array(await crypto.subtle.deriveBits({name:'HKDF',hash:'SHA-256',salt,info},await crypto.subtle.importKey('raw',secret,'HKDF',false,['deriveBits']),len*8))
+const notice={id:'a'.repeat(64),title:'Company signed a contract',category:'Companies'}
+async function fixture(){
+ const f=setup()
+ f.sql.exec('ALTER TABLE ledger_users ADD COLUMN push_key TEXT')
+ const token='o.'+'a'.repeat(64)
+ f.sql.prepare('INSERT INTO ledger_sessions VALUES (?,?,?,?)').run(await hash('ledger-session-v1:'+token+':'+f.env.OWNER_PASSWORD),OWNER,0,Math.floor(Date.now()/1000)+3600)
+ const client=await crypto.subtle.generateKey({name:'ECDH',namedCurve:'P-256'},true,['deriveBits'])
+ const pub=new Uint8Array(await crypto.subtle.exportKey('raw',client.publicKey)),auth=crypto.getRandomValues(new Uint8Array(16))
+ const req=(path,body,logged=true)=>worker.fetch(new Request(origin+path,{method:body?'POST':'GET',headers:{...(logged?{cookie:'__Host-ledger_session='+token}:{}),...(body?{origin,'Content-Type':'application/json'}:{})},...(body?{body:JSON.stringify(body)}:{})}),f.env,{})
+ const vapid=await (await req('/api/push/key')).json()
+ const sub={endpoint,keys:{p256dh:base64(pub),auth:base64(auth)}}
+ assert.equal((await req('/api/push/subscribe',sub)).status,200)
+ const decrypt=async opt=>{
+  const token=opt.headers.Authorization.match(/t=([^,]+),/)[1],parts=token.split('.')
+  const claims=JSON.parse(Buffer.from(parts[1],'base64url'))
+  assert.equal(claims.aud,'https://fcm.googleapis.com')
+  assert.match(claims.sub,/^https:\/\//)
+  const verifying=await crypto.subtle.importKey('raw',from64(vapid.publicKey),{name:'ECDSA',namedCurve:'P-256'},false,['verify'])
+  assert.equal(await crypto.subtle.verify({name:'ECDSA',hash:'SHA-256'},verifying,from64(parts[2]),te.encode(parts.slice(0,2).join('.'))),true)
+  const bytes=new Uint8Array(opt.body),salt=bytes.slice(0,16),size=new DataView(bytes.buffer).getUint32(16),len=bytes[20],server=bytes.slice(21,21+len)
+  assert.equal(size,4096);assert.equal(len,65)
+  const peer=await crypto.subtle.importKey('raw',server,{name:'ECDH',namedCurve:'P-256'},false,[])
+  const shared=new Uint8Array(await crypto.subtle.deriveBits({name:'ECDH',public:peer},client.privateKey,256))
+  const ikm=await hkdf(shared,auth,concat(te.encode('WebPush: info\0'),pub,server),32)
+  const cek=await hkdf(ikm,salt,te.encode('Content-Encoding: aes128gcm\0'),16),nonce=await hkdf(ikm,salt,te.encode('Content-Encoding: nonce\0'),12)
+  const data=new Uint8Array(await crypto.subtle.decrypt({name:'AES-GCM',iv:nonce},await crypto.subtle.importKey('raw',cek,'AES-GCM',false,['decrypt']),bytes.slice(21+len)))
+  assert.equal(data.at(-1),2)
+  return JSON.parse(new TextDecoder().decode(data.slice(0,-1)))
+ }
+ return {...f,req,decrypt,vapid,sub}
+}
+test('Signed and encrypted test notification accepted, only own receipt visible, no news entry',async()=>{
+ const f=await fixture();let id
+ f.responses.set(endpoint,async opt=>{const data=await f.decrypt(opt);id=data.deliveryId;assert.match(data.title,/Test alert/);return new Response('',{status:201})})
+ const testRes=await f.req('/api/push/test',{endpoint});assert.equal(testRes.status,200);assert.equal((await testRes.json()).sent,1)
+ const status=await (await f.req('/api/push/status',{endpoint})).json();assert.equal(status.test.state,'accepted');assert.equal(status.test.deliveryId,id);assert.equal(status.receipt,null)
+ assert.equal((await f.req('/api/push/receipt',{endpoint,deliveryId:id},false)).status,401)
+ assert.equal((await f.req('/api/push/receipt',{endpoint,deliveryId:id})).status,200)
+ const verified=await (await f.req('/api/push/status',{endpoint})).json();assert.equal(verified.receipt.deliveryId,id)
+ assert.equal(await f.get('notifications-v1.json'),null)
+ assert.equal((await (await f.req('/api/push/key')).json()).publicKey,f.vapid.publicKey)
+})
+test('401 reports repair, no raw provider response, skips repeat news, successful test clears hold',async()=>{
+ const f=await fixture();let calls=0
+ f.responses.set(endpoint,()=>{calls++;return new Response('invalid VAPID: SECRET-FIXTURE',{status:401})})
+ let a=await sendPush(f.env,[notice]);assert.equal(a.failed,1);assert.equal(a.statuses[401],1)
+ let b=await (await f.req('/api/push/status',{endpoint})).json();assert.equal(b.delivery.state,'repair');assert.equal(b.delivery.status,401);assert.ok(!JSON.stringify(b).includes('SECRET-FIXTURE'))
+ await sendPush(f.env,[{...notice,id:'b'.repeat(64)}]);assert.equal(calls,1)
+ f.responses.set(endpoint,()=>new Response('',{status:201}))
+ assert.equal((await f.req('/api/push/test',{endpoint})).status,200)
+ assert.equal((await sendPush(f.env,[notice])).sent,1)
+})
+test('410 removes expired subscription while retaining repair status',async()=>{
+ const f=await fixture();f.responses.set(endpoint,()=>new Response('',{status:410}))
+ assert.equal((await sendPush(f.env,[notice])).expired,1)
+ let d=await (await f.req('/api/push/status',{endpoint})).json()
+ assert.equal(d.registered,false);assert.equal(d.delivery.state,'repair')
+})
+test('429 delays retry, then sends once on a quiet cycle',async()=>{
+ const f=await fixture(),original=Date.now;let t=original(),calls=0;Date.now=()=>t
+ try{
+  f.responses.set(endpoint,()=>{calls++;return new Response('',{status:calls===1?429:201,headers:{'Retry-After':'30'}})})
+  assert.equal((await sendPush(f.env,[notice])).waiting,1)
+  assert.equal((await sendPush(f.env,[])).waiting,1);assert.equal(calls,1)
+  t+=301000;assert.equal((await sendPush(f.env,[])).sent,1);assert.equal(calls,2)
+  await sendPush(f.env,[]);assert.equal(calls,2)
+ }finally{Date.now=original}
+})
+test('Network uncertainty does not retry; preference controls continue to apply',async()=>{
+ const f=await fixture();let calls=0;f.responses.set(endpoint,()=>{calls++;throw Error('secret fixture')})
+ await sendPush(f.env,[notice]);await sendPush(f.env,[]);assert.equal(calls,1)
+ let d=await (await f.req('/api/push/status',{endpoint})).json();assert.equal(d.delivery.state,'unknown');assert.ok(!JSON.stringify(d).includes('secret fixture'))
+ await f.put('watchlists/'+await hash(OWNER)+'.json',{watch:[],mode:'off'})
+ await sendPush(f.env,[notice]);assert.equal(calls,1)
+})
