@@ -94,6 +94,10 @@ export function brief(title,...details){
  }else if(/\b(?:capex|capital expenditure|expansion plan)\b/i.test(title)&&!/(?:stock picks|how to invest|investors? to invest)/i.test(title)){
   explain(subjectName+' may need cash to fund the spending.','Weak '+(/pipe/i.test(text)?'pipe demand':'demand')+' could delay returns on '+(amount&&/to invest|capex of|invests/i.test(title)?amount:'the project')+'.')
   
+ }else if(/\b(?:stock|shares?)\b/i.test(title)&&moveSummary(title)){
+  const rebound=/losing streak/i.test(title)&&/jump|surge|rise|rall|gain/i.test(title)
+  const against=/despite (?:the )?sensex,? (?:and )?nifty fall/i.test(title)
+  explain(against?'The stock outperformed both benchmarks despite a broader decline.':rebound?'The rebound interrupted a run of losses.':'The price move changes the market value of existing holdings.',rebound?'One strong session can reverse before the stock recovers its earlier losses.':'Earnings may be unchanged despite the move.')
  }else if(/\b(?:nifty|sensex|dow jones|nasdaq|s&p 500)\b/i.test(title)){
   explain(/nifty bank|bank nifty/i.test(title)&&/drag|fall|down|slide/i.test(title)?'Bank losses can pull the broader index lower.':'Large companies have more influence on the index.','Smaller stocks may move in a different direction.')
  }else if(/\b(?:wins?|secures?|bags?|bagging|receiving|awarded)\b.{0,60}\b(?:orders?|contracts?|projects?)\b/i.test(title)){
@@ -169,7 +173,10 @@ export function presentEdition(data,cache={}){
  }).map(s=>{
   if(Array.isArray(s)&&directory(s[6])&&!s[5].includes('Directory only'))s=[...s.slice(0,5),s[5]+' · Directory only',...s.slice(6)]
   if(!Array.isArray(s)||!s[1]?.includes(' | tier='))return s
-  if(s[3].startsWith('Summary: Headline only')&&moveSummary(s[2]))s=[...s.slice(0,3),'Summary: '+moveSummary(s[2]),...s.slice(4)]
+  if(s[3].startsWith('Summary: Headline only')&&moveSummary(s[2])){
+   const [summary,impact]=checkedBrief(s[2])
+   s=[...s.slice(0,3),summary,s[4].includes('Large companies have more influence')?impact+(s[4].match(/ (?:Independent report|Also reported by) .+$/)?.[0]||''):s[4],...s.slice(5)]
+  }
   if(s[4].includes('\nRisk: ')){
    if(/^(?:Market impact: Unclear|Market impact: Only new shares)/.test(s[4])&&/\b(?:cyber ?fraud|cyberattack|bank fraud|siphoning|data breach|(?:begin|start|commence|begins|starts|commences) (?:commercial )?production|ipo\b.*\b(?:blueprint|lessons?|case study))\b/i.test(s[2])){
     const impact=checkedBrief(s[2],s[3].replace(/^Summary: /,''))[1]
