@@ -57,10 +57,12 @@ with sync_playwright() as p:
   assert '1 story' in count() and 'debentures' in a.inner_text('#cards'),count()
   go('Watchlist');assert '2 stories' in count()
   go('Calendar');assert '2099-12-28' in a.inner_text('#cards')
-  a.evaluate("preferences.watch=['Other','Acme','Missing']")
+  a.evaluate("preferences.watch=['Other','Acme','Missing','NSE:IIFL']; intelligence.exchange.rows.push({ticker:'IIFL',company:'IIFL',price:100,change:-0.1,asOf:new Date().toISOString()})")
   go('Movers');assert '+2.00%' in a.inner_text('#cards') and '-1.00%' in a.inner_text('#cards')
   assert 'debentures' in a.inner_text('#cards')
   assert 'ACME' in a.locator('#cards article').first.inner_text()
+  assert 'IIFL · -0.10%' in a.inner_text('#cards')
+  assert all(x in a.inner_text('#cards') for x in ['Watchlist gainers','Watchlist losers','Prices unavailable'])
   assert 'Missing' in a.inner_text('#cards') and 'Your watchlist' in a.inner_text('#cards')
   go('All news');assert '3 stories' in count()
   assert not errors,errors
