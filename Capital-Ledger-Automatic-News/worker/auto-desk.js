@@ -1,4 +1,4 @@
-import {checkedBrief,financial,priority,sector,alias,directory,offTopic} from './brief.js'
+import {editorial,checkedBrief,financial,sector,alias,directory,offTopic} from './brief.js'
 import {LedgerEvents} from './events.js'
 import {calendar,localStamp,indianAuthority,officialFields} from './dates.js';
 import {collectMarket} from './market.js';
@@ -250,12 +250,13 @@ function makeStory(a,now,confirm){
  const time=a.releaseDay?d+' (time undisclosed)':iso(a.time)
  const title=a.title.slice(0,900)
  const tag=identity(rule,title,d)
- const [rank,importance]=priority(title)
+ const placement=editorial(title,a.tier,now-a.time)
+ const rank=placement.score,importance=placement.urgent?'Critical':placement.routine?'Low':placement.main?'High':'Medium'
  const [summary,impact]=checkedBrief(title,clean(a.description),clean(a.feedDescription))
  const fields=[rule[1]+' · '+dateTag(d)+' · '+label,'event='+tag,'tier='+a.tier,'rank='+rank,'discovered='+a.queuedAt,'checked='+now,a.releaseDay?'dayOnly='+d:'published='+a.time]
  const modified=Math.max(a.modified||0,...(a.timestampEvidence||[]).filter(x=>/modified|updated/i.test(x.kind)&&Number.isFinite(x.time)).map(x=>x.time))
  if(a.time&&modified>=a.time&&modified<=now)fields.push('modified='+modified)
- fields.push('importance='+importance)
+ fields.push('importance='+importance,'placement='+(placement.main?'dashboard':placement.routine?'routine':'archive'))
  const industry=sector(title);if(industry)fields.push('sector='+industry)
  if(a.company)fields.push('company='+clean(a.company).replace(/[|=]/g,' ').slice(0,80))
  return [rule[0],fields.join(' | '),title,summary,impact+(confirm?' Independent report '+confirm.url:''),label+' · '+host(a.url)+' · '+dateTag(d)+' · '+basis+' · '+time,a.url]
@@ -265,7 +266,7 @@ function assess(a,now){
  if(a.releaseDay)return a.releaseDay===ist(now)?'ready':'Outside official day'
  if(!Number.isFinite(a.time))return 'Missing date'
  if(a.time>now)return 'Future timestamp'
- return a.time>=now-WINDOW?'ready':'Outside rolling window'
+ return a.time>=now-WINDOW||a.tier<3&&recent(a.time,now)&&editorial(a.title,a.tier,now-a.time).main?'ready':'Outside rolling window'
 }
 async function inspect(a,budget,now){
  const {response,url:finalURL}=await fetchSafe(a.url,budget)
@@ -281,8 +282,45 @@ async function inspect(a,budget,now){
  return {...a,...info,url:finalURL,title:a.tier===3?info.title:a.title,releaseDay,dateConflict:conflict,
   timestampEvidence:[...info.timestampEvidence,...(a.feedTimes||[])],pageMatched:!!info.title,checkedAt:now}
 }
+// Keep whole entries, bound both input and retained text, disclose incomplete scans.
+export async function bse11(response,now,stats){
+ const reader=response.body.getReader(),decoder=new TextDecoder()
+ let buf='',bytes=0,opened=false,done=false
+ const rows=[]
+ Object.assign(stats,{rawItems:0,invalidItems:0,outsideRecovery:0,dateOnly:0,conflicts:0})
+ try{
+  while(!done){
+   const part=await reader.read()
+   done=part.done
+   bytes+=part.value?.length||0
+   if(bytes>8000000){stats.partial='byte limit';break}
+   buf+=decoder.decode(part.value,{stream:!done})
+   if(!opened)opened=/<rss\b/i.test(buf)
+   let end
+   while((end=buf.search(/<\/item>/i))!==-1){
+    if(!opened)throw Error('Invalid RSS')
+    const item=buf.slice(0,end+7),counts={}
+    buf=buf.slice(end+7)
+    const items=feedItems(item,'BSE announcements',now,counts)
+    if(counts.rawItems!==1)throw Error('Malformed XML')
+    for(const k in counts)stats[k]=(stats[k]||0)+counts[k]
+    rows.push(...items)
+    if(rows.length>=200||stats.rawItems>=4000){stats.partial='item limit';return rows}
+   }
+   if(buf.length>150000)throw Error('Malformed BSE item')
+  }
+  if(!opened||!stats.partial&&(!/<\/rss>/i.test(buf)||/<item\b/i.test(buf)))throw Error('Invalid RSS')
+  return rows
+ }finally{await reader.cancel()}
+}
 async function fetchFeed([label,u],budget,now){
  const {response,url:final}=await fetchSafe(u,budget)
+ if(label==='BSE announcements'){
+  const stats={name:label,http:response.status,at:iso(now),url:final}
+  const rows=await bse11(response,now,stats)
+  for(const a of rows)a.feed=publisher(final)===publisher(a.url)
+  return {rows,stats:{...stats,count:rows.length}}
+ }
  const raw=await limitedText(response,1500000)
  if(!/<(?:rss|rdf:RDF|feed)\b/i.test(raw)||!/<\/(?:rss|rdf:RDF|feed)>/i.test(raw))throw Error('Invalid RSS')
  const built=pubTime(xml(raw,'lastBuildDate'))
@@ -381,7 +419,7 @@ async function cycle(env,ctx,now,expires){
  const health=state?.health||{}
  const cache=Object.fromEntries(Object.entries(state?.cache||{}).filter(([,v])=>v.until>now))
  const budget={remaining:12}
- const status={at:iso(now),hour,mode:'V10 source-only',phase:'continuous',window:{start:iso(now-WINDOW),end:iso(now)},
+ const status={at:iso(now),hour,mode:'V11 source-only',phase:'continuous',window:{start:iso(now-WINDOW),end:iso(now)},
   sources:[],errors:[],rejections:{},queueInput:pending.length,merged:0,cached:0,attempts:0,pageRequests:0,
   newStories:0,accepted:[],market:prev?.market||{},tavily:prev?.tavily||null}
  // Two feeds per tick. The cursor advances only with a successful commit.
@@ -396,6 +434,7 @@ async function cycle(env,ctx,now,expires){
    health[name]=failure(health[name],reason(r.reason),now)
    status.errors.push(name+' '+health[name].last)
   }else if(r.value){
+   if(r.value.stats.partial)status.errors.push(name+' partial scan · '+r.value.stats.partial)
    delete health[name];status.sources.push(r.value.stats);incoming.push(...r.value.rows)
   }else status.errors.push(name+' cooling down')
  }
@@ -540,7 +579,7 @@ async function cycle(env,ctx,now,expires){
   }
   const staged=fresh.length?await stageEdition({...tx,v10:true},fresh,true):{added:[],notifications:[]}
   if(staged.added.length!==fresh.length)throw Error('Edition consistency failure')
-  record.quality={sample:fresh.length,headlineOnly:fresh.filter(s=>s[3].includes('Headline only')).length,unknownImpact:fresh.filter(s=>/does not establish|Market impact: Unclear/.test(s[4])).length,directoryOnly:fresh.filter(s=>directory(s[6])).length}
+  record.quality={dashboard:fresh.filter(s=>meta(s).placement==='dashboard').length,routine:fresh.filter(s=>meta(s).placement==='routine').length,recovered:fresh.filter(s=>Number(meta(s).published)<now-WINDOW).length,sample:fresh.length,headlineOnly:fresh.filter(s=>s[3].includes('Headline only')).length,unknownImpact:fresh.filter(s=>/does not establish|Market impact: Unclear/.test(s[4])).length,directoryOnly:fresh.filter(s=>directory(s[6])).length}
   record.accepted=accepted;record.newStories=fresh.length;record.deferredCandidates=carry.length
   record.state=(record.errors.length||!['Reported','Already claimed'].includes(record.tavily?.state)||Object.keys(health).length||Object.values(record.market).some(x=>!x.ok)?'Degraded':'Checked')+' · '+fresh.length+' published · '+waiting.length+' awaiting corroboration'
   const hourly=prev?.hour===hour?structuredClone(prev.hourly):{published:0,attempts:0,batches:0,rejections:{},pageRequests:0}
@@ -556,6 +595,7 @@ async function cycle(env,ctx,now,expires){
   for(const [key,n] of Object.entries(totals))daily[key]=(daily[key]||0)+n
   record.daily=daily
   record.coverage.overdue=feeds.map(f=>f[0]).filter(k=>!(Date.parse(record.coverage.lastChecked[k])>now-2*HOUR))
+  if(record.coverage.overdue.length)record.state=record.state.replace('Checked','Degraded')
   await tx.BUCKET.put('v102-quality/'+date,JSON.stringify(daily))
   await tx.BUCKET.put(STATE,JSON.stringify({pending:carry,health,cache:committedCache,evidence:waiting,cursor:(cursor+2)%feeds.length}))
   await tx.BUCKET.put(STATUS,JSON.stringify(record))
@@ -576,6 +616,6 @@ async function cycle(env,ctx,now,expires){
   })
   if(ctx?.waitUntil)ctx.waitUntil(task);else await task
  }
- console.log(JSON.stringify({version:10,at:status.at,counts:outcome.record.hourly,fetches:status.fetches,errors:status.errors}))
+ console.log(JSON.stringify({version:11,at:status.at,counts:outcome.record.hourly,fetches:status.fetches,errors:status.errors}))
  return outcome.record
 }

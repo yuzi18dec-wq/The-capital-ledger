@@ -85,3 +85,16 @@ test('Network uncertainty does not retry; preference controls continue to apply'
  await f.put('watchlists/'+await hash(OWNER)+'.json',{watch:[],mode:'off'})
  await sendPush(f.env,[notice]);assert.equal(calls,1)
 })
+test('V11 routine filings respect the watchlist even in all mode',async()=>{
+ const f=await fixture()
+ let calls=0
+ f.responses.set(endpoint,()=>{calls++;return new Response(null,{status:201})})
+ const item={...notice,title:'Acme Limited — Trading window closure',company:'Acme Limited'}
+ const pref='watchlists/'+await hash(OWNER)+'.json'
+ await f.put(pref,{watch:['Other'],mode:'all'})
+ assert.equal((await sendPush(f.env,[item])).sent,0)
+ assert.equal(calls,0)
+ await f.put(pref,{watch:['Acme'],mode:'all'})
+ assert.equal((await sendPush(f.env,[item])).sent,1)
+ assert.equal(calls,1)
+})

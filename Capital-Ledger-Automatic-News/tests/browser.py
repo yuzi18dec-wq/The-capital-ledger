@@ -23,11 +23,11 @@ with sync_playwright() as p:
   a=b.new_page(viewport=dict(width=w,height=900),has_touch=w==390)
   a.set_default_timeout(2200)
   errors=[];a.on('pageerror',lambda e:errors.append(str(e)))
-  a.route('**/*',route);a.goto('https://test/');a.wait_for_function("document.querySelector('#count')?.innerText.includes('63 stories')")
+  a.route('**/*',route);a.goto('https://test/');a.locator('#deskStrip').get_by_text('All news',exact=True).click();a.wait_for_function("document.querySelector('#count')?.innerText.includes('63 stories')")
   def count():return a.inner_text('#count')
   print(w,count(),a.evaluate('document.body.scrollWidth'))
   assert '63 stories' in count() and a.evaluate('document.body.scrollWidth')<=w
-  assert a.locator('#deskStrip button').count()==3
+  assert a.locator('#deskStrip button').count()==6
   def topic(t):a.locator('#topics').get_by_text(t,exact=True).click()
   def go(t):a.locator('#deskStrip').get_by_text(t,exact=True).click()
   a.click('#show95');assert a.locator('#cards article').count()==63
@@ -42,12 +42,24 @@ with sync_playwright() as p:
   a.fill('#q','acme');assert '11 stories' in count()
   go('Watchlist');assert '11 stories' in count()
   go('Saved');assert '1 story' in count()
-  go('News');topic('IPO');a.reload();a.wait_for_function("document.querySelector('#count')?.innerText.includes('10 stories')")
+  go('All news');topic('IPO');a.reload();go('All news');a.wait_for_function("document.querySelector('#count')?.innerText.includes('10 stories')")
   assert '10 stories' in count() and a.locator('#sort').input_value()=='priority' and a.locator('#cards.compact').count()
   a.click('#reset95')
-  for i in range(4):
-   a.locator('#tools95 button').nth(i).click()
-   assert a.locator(['#reportPanel','#intelPanel','#intelPanel','#sourcepanel'][i]).is_visible()
+  go('Dashboard')
+  a.locator('#tools95 button').first.click()
+  assert a.locator('#sourcepanel').is_visible()
+  a.evaluate('''() => {
+    stories=[...['Acme — Board meeting on 28 December 2099','Other — Trading window closure','Acme issues ₹200 crore in debentures'].map((t,i)=>['Companies','Report | event=x'+i+' | tier=1 | published='+Date.now(),t,'Summary: '+t,'Risk: Unknown','NSE','https://www.nseindia.in/'+i])]
+    archive=[]
+    intelligence.exchange={rows:[{ticker:'ACME',company:'Acme',price:100,change:2,asOf:new Date().toISOString()},{ticker:'ABC',company:'Other',price:99,change:-1,asOf:new Date().toISOString()}]}
+    render()
+  }''')
+  assert '1 story' in count() and 'debentures' in a.inner_text('#cards'),count()
+  go('Watchlist');assert '2 stories' in count()
+  go('Calendar');assert '2099-12-28' in a.inner_text('#cards')
+  go('Movers');assert '+2.00%' in a.inner_text('#cards') and '-1.00%' in a.inner_text('#cards')
+  assert 'debentures' in a.inner_text('#cards')
+  go('All news');assert '3 stories' in count()
   assert not errors,errors
   a.route('**/desk-review',lambda r:r.fulfill(path='review.html',content_type='text/html'))
   a.route('**/api/independent/status',lambda r:r.fulfill(status=502,content_type='text/html',body='<!doctype html>'))

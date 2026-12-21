@@ -128,6 +128,7 @@ function csvLine(line){
 }
 export function closePrices(members,prices,day){
  const lines=members.trim().split(/\r?\n/),sessions=prices.trim().split(/\r?\n/)
+ const volumeIndex=csvLine(sessions[0]).indexOf('TTL_TRD_QNTY')
  if(csvLine(lines.shift()).join()!=='Company Name,Industry,Symbol,Series,ISIN Code'||
     csvLine(sessions.shift()).slice(0,9).join()!=='SYMBOL,SERIES,DATE1,PREV_CLOSE,OPEN_PRICE,HIGH_PRICE,LOW_PRICE,LAST_PRICE,CLOSE_PRICE')throw Error('Invalid CSV headers')
  const allowed=new Map()
@@ -142,7 +143,7 @@ export function closePrices(members,prices,day){
   if(series!=='EQ'||!allowed.has(ticker))continue
   const price=number(cells[8]),prior=number(cells[3])
   if(calendar(date)!==day||!(price>0)||!(prior>0)||result.has(ticker))throw Error('Invalid CSV prices')
-  result.set(ticker,{...allowed.get(ticker),price,change:(price/prior-1)*100,asOf:day,dayOnly:true})
+  result.set(ticker,{...allowed.get(ticker),price,volume:volumeIndex>=0&&number(cells[volumeIndex])>0?number(cells[volumeIndex]):null,change:(price/prior-1)*100,asOf:day,dayOnly:true})
  }
  if(result.size!==50)throw Error('Incomplete CSV prices')
  return [...result.values()]

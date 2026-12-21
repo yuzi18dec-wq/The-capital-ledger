@@ -75,3 +75,28 @@ test('separate market reports show tracked sectors and delayed observations',()=
  assert.equal(r.kind,kind);assert.match(r.analysis[0][1],/1 rose and 1 fell/);assert.match(r.limitations.at(-1),/Delayed/);assert.equal(r.analysis.length,2)
  }
 })
+
+import {editorial} from '../worker/brief.js'
+import {bse11} from '../worker/auto-desk.js'
+test('V11 routing for debt, notices and substantive decisions',()=>{
+ for(const t of ['Acme issues NCDs','ABC board meeting approves issue of ₹50 crore secured debentures','Acme raises $10 million','XYZ defaults on dues','Acme announces a merger']){
+  assert.ok(editorial(t).main,t)
+ }
+ for(const t of ['Acme — Trading Window-XBRL','Acme AGM notice','Acme shareholders meeting','Acme conference call on earnings','Reply to clarification - Financial results']){
+  assert.ok(editorial(t).routine,t);assert.equal(editorial(t).main,false)
+ }
+ assert.ok(financial({title:'Acme issues NCDs',tier:2}))
+ assert.equal(editorial('How to invest in bonds').main,false)
+ assert.equal(editorial('Acme posts profit of ₹20 crore').score,87)
+})
+test('BSE reads past 1.5MB, distinguishes partial and broken feeds',async()=>{
+ const t=Date.parse('2026-12-20T12:20:00Z')
+ const item=date=>'<item><title>Company report</title><link>https://www.bseindia.com/xml-data/corpfiling/AttachLive/aa.pdf</link><description>'+'a'.repeat(3000)+'</description><pubDate>'+date+'</pubDate></item>'
+ const now=item('20-Dec-2026 17:45:42'),stats={}
+ const rows=await bse11(new Response('<rss>'+item('16-Dec-2026 17:45:42').repeat(510)+now+'</rss>'),t,stats)
+ assert.equal(rows.length,1);assert.equal(stats.outsideRecovery,510)
+ const limited={}
+ assert.equal((await bse11(new Response('<rss>'+now.repeat(201)+'</rss>'),t,limited)).length,200)
+ assert.equal(limited.partial,'item limit')
+ await assert.rejects(bse11(new Response('<rss>'+now),t,{}),/Invalid RSS/)
+})
