@@ -1,0 +1,296 @@
+import assert from 'node:assert/strict'
+import {test} from 'node:test'
+import {runAuto,feedItems,articleInfo,feeds,corroborates} from '../worker/auto-desk.js'
+import {hash,OWNER} from '../worker/auth.js'
+import {filings} from '../worker/market.js'
+import worker from '../worker/index.js'
+import {writeFileSync} from 'node:fs'
+const base=Date.parse('2026-12-20T12:33:10Z'),iso=t=>new Date(t).toISOString()
+Date.now=()=>base
+const rss=body=>'<rss><channel>'+body+'</channel></rss>'
+const item=(title,link,date=iso(base))=>'<item><title>'+title+'</title><link>'+link+'</link><pubDate>'+date+'</pubDate></item>'
+const nse='https://nsearchives.nseindia.in/corporate/',mint='https://www.livemint.com/'
+import {setup} from './db.mjs'
+test('Live-shaped NSE and BSE dates, empty links, SEBI day with offset',()=>{
+ const s={}
+ const a=feedItems(rss(item('SBI fund','', '20-Dec-2026 16:47:14')+item('SEBI','https://www.sebi.gov.in/a','18 Dec, 2026 +0530')),'NSE announcements',base,s)
+ assert.equal(s.listingOnly,1);assert.equal(iso(a[0].time),'2026-12-20T11:17:14.000Z');assert.deepEqual(a[1].feedDays,['2026-12-18'])
+ assert.equal(filings([{sm_name:'Example',desc:'Acquisition',an_dt:'20-Dec-2026 17:01:12',attchmntFile:nse+'a.pdf'}],base).length,1)
+})
+test('Page dates, modification separation and conflict',()=>{
+ const html='<meta property="article:published_time" content="2026-12-20T12:30:00Z"><meta property="article:modified_time" content="2026-12-20T12:31:20Z">'
+ assert.equal(articleInfo(html).timestampEvidence.length,2)
+ assert.equal(articleInfo(html+'<time class="published" datetime="2026-12-20T10:01:00Z">').dateConflict,true)
+ assert.equal(articleInfo('<article><time datetime="2026-12-20T11:12:00Z"></time></article>').time,Date.parse('2026-12-20T11:12:00Z'))
+})
+test('87 trusted backlog entries, freshest first, duplicate suppression, no story pages',async()=>{
+ const {get,put,env,count}=setup()
+ const rows=Array.from({length:87},(_,i)=>({title:'Example unclassified notice '+i,url:mint+i,feed:true,label:'Mint',time:base-87000+i*1000,queuedAt:base-1000}))
+ await put('auto-v5-pending.json',rows)
+ await put('saved-stories/example.json',[1])
+ for(let i=0;i<3;i++){
+  const start=process.cpuUsage(),before={...count}
+  const s=await runAuto(env,null,base+300000*i)
+  console.log('LOCAL batch',i,'CPU microseconds',process.cpuUsage(start),'SQL calls',count.queries-before.queries,'batches',count.batches-before.batches)
+  assert.equal(s.newStories,[40,40,7][i]);assert.equal(s.pageRequests,0)
+  if(!i)assert.equal(s.accepted[0].url,mint+86)
+ }
+ assert.equal((await get('event-archive.json')).stories.length,87)
+ assert.equal((await get('auto-v5-pending.json')).length,87)
+ assert.deepEqual(await get('saved-stories/example.json'),[1])
+ assert.equal(count.calls,6)
+})
+test('NSE PDF and XBRL publish immediately, current-hour cutoff, past boundary and future dates',async()=>{
+ const {get,env,responses}=setup()
+ responses.set(feeds[0][1],()=>new Response(rss(item('Reportedly plans to acquire',nse+'a.pdf',iso(base-1))+item('Exchange item',nse+'b.xml',iso(base-7200000))+item('Expired',nse+'c',iso(base-7200001))+item('Future',nse+'d',iso(base+1)))))
+ const s=await runAuto(env,null,base)
+ assert.equal(s.newStories,2);assert.equal(s.pageRequests,0);assert.equal(s.rejections['Outside rolling window'],1);assert.equal(s.rejections['Future timestamp'],1)
+ assert.equal((await get('edition.json')).stories.length,2)
+})
+test('SEBI current day only, older item excluded without page fetch',async()=>{
+ const {env,responses,put,get}=setup()
+ await put('v10-state.json',{cursor:2,pending:[]})
+ responses.set(feeds[2][1],()=>new Response(rss(item('Short','https://www.sebi.gov.in/a','20 Dec, 2026 +0530')+item('Old','https://www.sebi.gov.in/b','18 Dec, 2026 +0530'))))
+ const s=await runAuto(env,null,base)
+ assert.equal(s.newStories,1);assert.equal(s.pageRequests,0);assert.match((await get('edition.json')).stories[0][1],/dayOnly=2026-12-20/)
+})
+test('One source failure cannot suppress another, retry state is visible',async()=>{
+ const {env,responses}=setup()
+ responses.set(feeds[0][1],()=>new Response('blocked',{status:403}))
+ responses.set(feeds[1][1],()=>new Response(rss(item('Example financials',nse+'x.pdf'))))
+ const s=await runAuto(env,null,base);assert.equal(s.newStories,1);assert.match(s.state,/Degraded/);assert.equal(s.health['NSE announcements'].last,'HTTP 403')
+})
+test('Tavily usage and hourly reservation, uncorroborated search held',async()=>{
+ const {env,get,responses}=setup()
+ env.TAVILY_API_KEY=crypto.randomUUID()
+ await get('v10-state.json')
+ let searches=0
+ responses.set('https://api.tavily.com/usage',()=>Response.json({account:{plan_usage:173,plan_limit:1000},key:{usage:123}}))
+ const title='Example Corporation acquires Alpha Technologies for $500 million'
+ responses.set('https://api.tavily.com/search',opts=>{searches++;assert.equal(JSON.parse(opts.body).include_usage,true);return Response.json({usage:{credits:1},results:[{title,url:mint+'news'}]})})
+ responses.set(mint+'news',()=>new Response('<h1>'+title+'</h1><meta name="datePublished" content="'+iso(base)+'">',{headers:{'Content-Type':'text/html'}}))
+ const when=base+3600000
+ const s=await runAuto(env,null,when);await runAuto(env,null,when+300000)
+ assert.equal(searches,1);assert.equal(s.tavily.credits,1);assert.equal(s.newStories,0);assert.equal(s.awaitingCorroboration,1)
+})
+test('Lease contention and failed SQL transaction preserve queue and archive',async()=>{
+ const {env,sql,put,get}=setup()
+ await put('auto-v9-lease',base+4000)
+ assert.equal((await runAuto(env,null,base)).busy,true)
+ await put('auto-v9-lease',0)
+ await put('auto-v5-pending.json',[{title:'Acme',url:mint+'a',time:base,feed:true,label:'Mint'}])
+ sql.exec("CREATE TRIGGER fail BEFORE INSERT ON ledger_documents WHEN NEW.key='v10-status.json' BEGIN SELECT RAISE(ABORT,'fixture'); END")
+ await assert.rejects(runAuto(env,null,base));assert.equal(await get('event-archive.json'),null);assert.equal(await get('v10-state.json'),null)
+ assert.equal((await get('auto-v5-pending.json')).length,1)
+})
+test('Owner, signed-out API and PWA routes',async()=>{
+ const {env,sql}=setup()
+ const token='o.'+'a'.repeat(64)
+ sql.prepare('INSERT INTO ledger_sessions VALUES (?,?,?,?)').run(await hash('ledger-session-v1:'+token+':'+env.OWNER_PASSWORD),OWNER,0,base/1000+60)
+ const req=(path,auth=true)=>worker.fetch(new Request('https://example.test'+path,{headers:auth?{cookie:'__Host-ledger_session='+token}:{}}),env,{})
+ assert.equal((await req('/api/independent/status',false)).status,401)
+ for(const path of ['/','/desk-review','/api/independent/status','/ledger-sw.js','/manifest.webmanifest']){
+  const res=await req(path);assert.equal(res.status,200,path)
+  const body=await res.text()
+  if(path==='/')assert.match(body,/V10/)
+  if(process.env.QA_DIR&&['/','/desk-review'].includes(path))writeFileSync(process.env.QA_DIR+(path==='/'?'/home.html':'/review.html'),body)
+ }
+})
+import {Script,runInNewContext} from 'node:vm'
+import {flowPair,collectMarket,endpoints} from '../worker/market.js'
+import {archiveRead,pruneArticles,publishIntelligence} from '../worker/core.js'
+test('Tier 3 independent pages agree on facts, wire copies, mismatches and speculation fail',()=>{
+ const a={pageMatched:true,title:'Example Corporation acquires Alpha Technologies for $500 million',author:'Editor A',description:'Example paid $500 million for Alpha Technologies to expand the software division across southern markets.',url:mint+'report',time:base}
+ const b={...a,title:'Example Corporation acquires Alpha Technologies in $500 million deal',author:'Editor B',description:'The software acquisition brings Alpha Technologies under Example ownership in an agreement worth $500 million.',url:'https://www.business-standard.com/companies/second'}
+ assert.equal(corroborates(a,b),true)
+ for(const mod of [{title:b.title.replace('500','400')},{wire:true},{author:a.author},{url:mint+'other'},{description:a.description},{description:'Sources said '+b.description},{pageMatched:false}])assert.equal(corroborates(a,{...b,...mod}),false)
+})
+test('Tavily account or local cap prevents paid requests',async()=>{
+ for(const provider of [false,true]){
+  const {env,responses,count}=setup()
+  env.TAVILY_API_KEY=crypto.randomUUID()
+  if(!provider)env.TAVILY_MONTHLY_CAP='0'
+  responses.set('https://api.tavily.com/usage',()=>Response.json({account:{plan_usage:provider?999:173,plan_limit:1000},key:{usage:123}}))
+  const s=await runAuto(env,null,base)
+  assert.equal(s.tavily.state,provider?'Usage guard':'Local cap')
+  assert.equal(count.calls,3)
+ }
+})
+test('Official BSE release and NSE empty-link item retain provenance',async()=>{
+ const {env,put,responses,get}=setup()
+ await put('v10-state.json',{pending:[],cursor:feeds.findIndex(([k])=>k==='BSE announcements')})
+ const pdf='https://www.bseindia.com/xml-data/corpfiling/AttachLive/ab8292cc-a3ff-4df6-ab32-2931f454956d.pdf'
+ responses.set('https://www.bseindia.com/data/xml/announcements.xml',()=>new Response(rss(item('Exchange notice',pdf,'20-Dec-2026 17:45:42'))))
+ const batch=await runAuto(env,null,base)
+ assert.equal(batch.accepted[0].tier,1);assert.equal(batch.pageRequests,0)
+ assert.equal(iso(batch.accepted[0].time),'2026-12-20T12:15:42.000Z')
+ assert.equal((await get('edition.json')).stories[0][6],pdf)
+})
+test('Repeated feed suppressed, changed headline retained, modified-only timestamp never substituted',async()=>{
+ const {env,responses,put,get}=setup()
+ let title='Acme initial notice'
+ responses.set(feeds[0][1],()=>new Response(rss(item(title,nse+'a.pdf'))))
+ for(let i=0;i<3;i++){
+  const state=await get('v10-state.json')||{pending:[]}
+  await put('v10-state.json',{...state,cursor:0})
+  if(i===2)title='Acme revised notice'
+  const s=await runAuto(env,null,base+300000*i)
+  assert.equal(s.newStories,i===1?0:1)
+ }
+ assert.equal((await archiveRead(env)).stories.length,2)
+ assert.equal(Number.isFinite(articleInfo('<meta name="article:modified_time" content="'+iso(base)+'">').time),false)
+})
+test('Cross-origin feed link gets no trust, multi-timestamp conflict is visible',async()=>{
+ const {env,responses}=setup()
+ responses.set(feeds[0][1],()=>new Response(rss(item('Cross feed',mint+'test')+item('Disputed date',nse+'abc').replace('</item>','<dc:date>'+iso(base-900000)+'</dc:date></item>'))))
+ responses.set(mint+'test',()=>new Response('Denied',{status:401}))
+ const s=await runAuto(env,null,base)
+ assert.equal(s.newStories,0);assert.equal(s.rejections['Conflicting dates'],1);assert.equal(s.rejections['HTTP 401'],1)
+})
+test('Stale feed detected and later retry recovers',async()=>{
+ const {env,put,responses,get}=setup()
+ const cursor=feeds.findIndex(([k])=>k==='Moneycontrol')
+ await put('v10-state.json',{cursor,pending:[]})
+ responses.set(feeds[cursor][1],()=>new Response(rss('<lastBuildDate>Mon, 03 Jun 2024 23:00:01 +0530</lastBuildDate>')))
+ const s=await runAuto(env,null,base);assert.equal(s.health.Moneycontrol.last,'Stale RSS')
+ await put('v10-state.json',{...await get('v10-state.json'),cursor})
+ responses.set(feeds[cursor][1],()=>new Response(rss(item('New story','https://www.moneycontrol.com/news'))))
+ const next=await runAuto(env,null,base+600000)
+ assert.equal(next.health.Moneycontrol,undefined);assert.equal(next.newStories,1)
+})
+test('Last dated flows survive NSE redirect then HTML error, invalid pair excluded',async()=>{
+ const {responses,env,get}=setup(),rows=[{category:'DII',netValue:'2',date:'18-Dec-2026'},{category:'FII/FPI',netValue:'-3',date:'18-Dec-2026'}]
+ assert.equal(flowPair(rows.slice(0,1),base),null)
+ const alt=endpoints.flows.replace('.in/','.com/')
+ responses.set(endpoints.flows,()=>Response.redirect(alt,302));responses.set(alt,()=>Response.json(rows))
+ const result=await collectMarket(env,base,{remaining:3},[],['flows'])
+ assert.equal(result.flows,'2026-12-18')
+ responses.set(alt,()=>new Response('<html>',{headers:{'content-type':'text/html'}}))
+ assert.equal((await collectMarket(env,base,{remaining:3},[],['flows'])).flows,'Expected JSON')
+ assert.equal((await get('company-intelligence-v1.json')).flows[0].fii,-3)
+})
+test('Existing archive rows preserved in retention journal and saved rows intact',async()=>{
+ const {env,sql,put,get}=setup()
+ const rows=[['Research','Article · 1 Dec 2026 | event=old','Earlier update','text','impact','Mint',mint+'a']]
+ await put('event-archive.json',{stories:rows});await put('saved-stories/keep.json',rows)
+ await pruneArticles(env)
+ const key=sql.prepare("SELECT key FROM ledger_documents WHERE key LIKE 'v10-retained/%'").get().key
+ assert.deepEqual(await get(key),rows);assert.deepEqual(await get('saved-stories/keep.json'),rows)
+})
+test('Owner page script reports HTML error and clears stale output, recovers on JSON',async()=>{
+ const {env,sql}=setup(),token='o.'+'b'.repeat(64)
+ sql.prepare('INSERT INTO ledger_sessions VALUES (?,?,?,?)').run(await hash('ledger-session-v1:'+token+':'+env.OWNER_PASSWORD),OWNER,0,base/1000+60)
+ const byID={status:{},draft:{textContent:'stale'},run:{},reload:{}}
+ const html=await (await worker.fetch(new Request('https://example.test/desk-review',{headers:{cookie:'__Host-ledger_session='+token}}),env,{})).text()
+ let ok=false
+ const ctx={document:{getElementById:k=>byID[k]},fetch:async()=>ok?Response.json({state:'Checked',hourly:{published:2,remaining:3}}):new Response('<!doctype html>',{status:502,headers:{'content-type':'text/html'}})}
+ await runInNewContext(html.match(/<script>([^]*?)<\/script>/)[1],ctx)
+ assert.match(byID.status.textContent,/HTTP 502/);assert.equal(byID.draft.textContent,'')
+ ok=true;await byID.reload.onclick();assert.equal(byID.status.textContent,'Published this hour 2 · Pending 3 · Checked')
+ const home=await (await worker.fetch(new Request('https://example.test/',{headers:{cookie:'__Host-ledger_session='+token}}),env,{})).text()
+ for(const script of home.matchAll(/<script>([^]*?)<\/script>/g))new Script(script[1])
+})
+test('Telegram delivery disabled by default, enabled runs queue, unpaired status stays explicit',async()=>{
+ for(const enabled of [true,false]){
+  const {env,get,responses}=setup()
+  env.TELEGRAM_ENABLED=String(enabled)
+  responses.set(feeds[0][1],()=>new Response(rss(item('Sample release',nse+'a.pdf'))))
+  await worker.scheduled({scheduledTime:Date.parse('2026-12-20T12:55:00Z')},env,{})
+  assert.equal((await get('telegram-queue.json'))?.length||0,enabled?1:0)
+  assert.equal((await get('v10-maintenance.json')).ok,!enabled)
+ }
+})
+test('Same session flow revisions are journalled',async()=>{
+ const {sql,env,get}=setup()
+ const rows=[{category:'DII',netValue:2,date:'18-Dec-2026'},{category:'FII/FPI',netValue:-3,date:'18-Dec-2026'}]
+ const f=flowPair(rows,base)
+ await publishIntelligence(env,{flows:[f]})
+ await publishIntelligence(env,{flows:[{...f,fii:4}]})
+ const {key}=sql.prepare("SELECT key FROM ledger_documents WHERE key LIKE 'v10-history/flows/%'").get()
+ assert.deepEqual(await get(key),[f])
+})
+test('Trusted HTML overflow retains original evidence after the 40-item cap',async()=>{
+ const {env,put,responses}=setup()
+ const queue=Array.from({length:41},(_,i)=>({title:'Delayed release '+i,url:mint+i,feed:true,label:'Mint',time:i?base:null}))
+ await put('auto-v5-pending.json',queue)
+ responses.set(mint+0,()=>new Response('<h1>Delayed release 0</h1><meta name="datePublished" content="'+iso(base-1)+'">',{headers:{'Content-Type':'text/html'}}))
+ const s=await runAuto(env,null,base)
+ assert.equal(s.newStories,40);assert.equal(s.pageRequests,1)
+ const next=await runAuto(env,null,base+300000)
+ assert.equal(next.newStories,1);assert.equal(next.pageRequests,0);assert.equal(next.accepted[0].time,base-1)
+})
+test('23 sources rotate in one hour on 12 scheduled ticks, without discovery blocking publication',async()=>{
+ const {env,responses}=setup()
+ responses.set(feeds[0][1],()=>new Response(rss(item('Immediate filing',nse+'a.pdf'))))
+ let s
+ for(let i=0;i<12;i++){
+  s=await runAuto(env,null,base+300000*i)
+  if(!i)assert.equal(s.newStories,1)
+  assert.ok(s.fetches<=12)
+ }
+ assert.equal(s.coverage.total,23);assert.equal(s.coverage.recent,23)
+})
+import {closePrices} from '../worker/market.js'
+test('Closing prices require complete membership and exact session, no invented observation hour',()=>{
+ const members='Company Name,Industry,Symbol,Series,ISIN Code\n'+Array.from({length:50},(_,i)=>'"Company, '+i+'",Industry,TEST'+i+',EQ,ISIN'+i).join('\n')
+ const prices='SYMBOL, SERIES, DATE1, PREV_CLOSE, OPEN_PRICE, HIGH_PRICE, LOW_PRICE, LAST_PRICE, CLOSE_PRICE\n'+Array.from({length:50},(_,i)=>'TEST'+i+', EQ, 18-Dec-2026, 100, 101, 102, 99, 99, 102').join('\n')
+ const rows=closePrices(members,prices,'2026-12-18')
+ assert.equal(rows.length,50);assert.equal(rows[0].price,102);assert.equal(rows[0].dayOnly,true)
+ assert.throws(()=>closePrices(members,prices,'2026-12-19'))
+ assert.throws(()=>closePrices(members,prices.replace('TEST11,','REMOVED,'),'2026-12-18'))
+})
+test('External execution disables Worker cron, no HTTP or database mutations',async()=>{
+ const {env,count}=setup();env.V10_EXECUTOR='external'
+ await worker.scheduled({scheduledTime:base},env,{})
+ assert.equal(count.calls+count.queries+count.batches,0)
+})
+import {LedgerEvents} from '../worker/events.js'
+test('Cross-publisher repeats and changed tracking links collapse, corrections and later stages stay',()=>{
+ const row=(id,title,link=mint+id,date='20 Dec 2026')=>['Companies','Event · '+date+' | event='+id,title,'s','m','Publisher',link]
+ const entries=new LedgerEvents()
+ assert.equal(entries.add(row(1,'RBI approves Kotak Mahindra Bank’s proposal to acquire up to 9.99% stake in IndusInd Bank')),true)
+ assert.equal(entries.add(row(2,'Kotak Mahindra Bank gets RBI nod for 9.99% stake in IndusInd Bank | Stock Market News')),false)
+ assert.equal(entries.add(row(3,'Kotak Mahindra Bank completes acquisition of 9.99% stake in IndusInd Bank')),true)
+ assert.equal(entries.add(row(4,'RBI approves Kotak Mahindra Bank’s proposal to acquire up to 8% stake in IndusInd Bank')),true)
+ assert.equal(entries.add(row(5,'RBI rejects Kotak Mahindra Bank’s proposal to acquire up to 9.99% stake in IndusInd Bank')),true)
+ assert.equal(entries.add(row(6,'Example Ltd wins ₹1,200 crore rail contract',mint+'story?utm_source=a')),true)
+ assert.equal(entries.add(row(7,'Example bags Rs 1200 cr rail contract - Reuters','https://www.reuters.com/india/deal')),false)
+ assert.equal(entries.add(row(8,'Example secures ₹1200 crore rail contract today',mint+'amp/story?utm_source=b')),false)
+ assert.equal(entries.add(row(9,'Other Ltd wins ₹1,200 crore rail contract')),true)
+ assert.equal(entries.add(row(10,'Example wins $1200 million rail contract')),true)
+ assert.equal(entries.add(row(11,'Correction — Example wins ₹1200 crore rail contract',mint+'story')),true)
+ assert.equal(entries.add(row(12,'NSE daily market report',mint+'daily')),true)
+ assert.equal(entries.add(row(13,'NSE daily market report',mint+'daily','21 Dec 2026')),true)
+})
+test('Same run, next run, cross-source and new Worker instance publish only one story and one alert',async()=>{
+ const {sql,env,put,get}=setup()
+ env.TELEGRAM_ENABLED='true'
+ const article=(title,path,label='Mint')=>({title,url:path,feed:true,label,time:base-500})
+ const a=article('Example Ltd wins ₹1,200 crore rail contract',mint+'story?utm_medium=email')
+ const b=article('Example secures Rs 1200 cr rail contract - The Economic Times','https://economictimes.indiatimes.com/markets/story','ET Markets')
+ const c=article('Example wins ₹1200 crore rail contract',mint+'story?ref=homepage')
+ await put('auto-v5-pending.json',[a,b,c])
+ const first=await runAuto(env,null,base)
+ assert.equal(first.newStories,1)
+ const state=await get('v10-state.json')
+ await put('v10-state.json',{...state,cache:{},pending:[b,c]})
+ const restart=await import('../worker/auto-desk.js?new-worker')
+ const second=await restart.runAuto(env,null,base+300000)
+ assert.equal(second.newStories,0)
+ for(const key of ['edition.json','event-archive.json'])assert.equal((await get(key)).stories.length,1)
+ for(const key of ['telegram-queue.json','notifications-v1.json'])assert.equal((await get(key)).length,1)
+ assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM ledger_documents WHERE key LIKE 'v10-publications/%'").get().n,1)
+})
+
+test('production syndication pairs preserve revisions and dated operations',()=>{
+ const index=new LedgerEvents()
+ let id=0
+ const add=t=>index.add(['Companies','20 Dec 2026 | event=test-'+(++id),t,'','','','https://example.org/story/'+id])
+ assert.equal(add('PSU disinvestment hits 8-year high at ₹60,262 crore, IDBI Bank sale leads'),true)
+ assert.equal(add('PSU disinvestment hits 8-year high at Rs 60,262 crore; IDBI Bank sale emerges marquee deal - The Economic Times'),false)
+ assert.equal(add('PSU disinvestment hits 8-year high at ₹60,263 crore, IDBI Bank sale leads'),true)
+ assert.equal(add('IGI eyes more acquisitions after AGL deal, raises FY27 guidance'),true)
+ assert.equal(add('International Gemological Institute acquisitions: IGI eyes more acquisitions after AGL deal, raises FY27 guidance - The Economic Times'),false)
+ assert.equal(add('Money Market Operations as on December 11, 2026'),true)
+ assert.equal(add('Money Market Operations as on December 12, 2026'),true)
+})

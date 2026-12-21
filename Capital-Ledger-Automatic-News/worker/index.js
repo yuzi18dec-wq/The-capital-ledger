@@ -33,6 +33,7 @@ export function gate(result,raw,archive,expired,now=Date.now()){
 }
 const compact=s=>[s[0],s[1],s[2]];
 async function desk(env,ctx){
+ if(env.V10_EXECUTOR==='external')return {disabled:true,state:'External scheduler enabled. Check last run time.'}
  return runAuto(env,ctx);
 }
 async function applyDraft(env,ctx,draft){
@@ -45,13 +46,48 @@ async function applyDraft(env,ctx,draft){
 }
 export default {
  async fetch(req,env,ctx){
+  try{return await handle(req,env,ctx)}
+  catch(e){console.error('Request failed',e.name);return json({error:'Service unavailable'},503)}
+ },
+ async scheduled(event,env,ctx){
+  if(env.V10_EXECUTOR==='external')return
+  env=withStorage(env)
+  try{await desk(env,ctx)}
+  finally{await maintenance(event,env)}
+ }
+}
+async function maintenance(event,env){
+ if(new Date(event.scheduledTime).getUTCMinutes()!==55)return
+ const at=new Date().toISOString()
+ try{
+  const result=env.TELEGRAM_ENABLED==='true'?await processTelegram(env):await pruneArticles(env)
+  await env.BUCKET.put('v10-maintenance.json',JSON.stringify({at,ok:env.TELEGRAM_ENABLED!=='true'||!!result.paired,result}))
+ }catch(e){
+  await env.BUCKET.put('v10-maintenance.json',JSON.stringify({at,ok:false,type:e.name}))
+  throw e
+ }
+}
+async function handle(req,env,ctx){
   env=withStorage(env);
   const asset=await appAsset(req,core,env,ctx);if(asset)return asset;
   const access=await guard(req,env); if(access.response)return access.response;
   const principal=access.principal,u=new URL(req.url);
-  if(u.pathname==='/desk-review'&&req.method==='GET')return new Response(`<!doctype html><html lang="en"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Research review</title><style>body{max-width:850px;margin:32px auto;padding:0 18px;font:16px system-ui;background:#f6f8f7;color:#152b24}button{font:inherit;padding:10px 15px;background:#153e32;color:white;border:0;border-radius:8px;margin:4px}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:white;padding:16px;border:1px solid #ddd;border-radius:10px}a{color:#155d49}</style><a href="/">Back to The Capital Ledger</a><h1>Independent research review</h1><p>Hourly discovery and verification run automatically. The totals cover all batches this hour. Source health and exchange observations appear under discovery.</p><button id="run">Check this hour</button><button id="reload">Refresh status</button><p id="status" role="status"></p><pre id="draft"></pre><script>const status=document.getElementById('status'),draft=document.getElementById('draft');async function load(){let r=await fetch('/api/independent/status');const data=await r.json();status.textContent='Published this hour '+(data.hourly?.published||0)+' · Pending '+(data.hourly?.remaining||0)+' · '+data.state;draft.textContent=JSON.stringify(data,null,2)}async function action(path){status.textContent='Working…';try{const r=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});const d=await r.json();if(!r.ok)throw Error(d.error||'Request failed');await load();if(d.state)status.textContent+=' · '+d.state}catch(e){status.textContent=e.message}}document.getElementById('run').onclick=()=>action('/api/independent/research');document.getElementById('reload').onclick=load;load()</script></html>`,{headers:{'Content-Type':'text/html;charset=utf-8','Cache-Control':'no-store','X-Frame-Options':'DENY'}});
+  if(u.pathname==='/desk-review'&&req.method==='GET')return new Response(`<!doctype html><html lang="en"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Research review</title><style>body{max-width:850px;margin:32px auto;padding:0 18px;font:16px system-ui;background:#f6f8f7;color:#152b24}button{font:inherit;padding:10px 15px;background:#153e32;color:white;border:0;border-radius:8px;margin:4px}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:white;padding:16px;border:1px solid #ddd;border-radius:10px}a{color:#155d49}</style><a href="/">Back to The Capital Ledger</a><h1>Independent research review</h1><p>Each run checks feeds and publishes trusted updates. Hourly totals include all completed runs.</p><button id="run">Check this hour</button><button id="reload">Refresh status</button><p id="status" role="status"></p><pre id="draft"></pre><script>const status=document.getElementById('status'),draft=document.getElementById('draft');async function responseData(r){
+ if(!(r.headers.get('content-type')||'').includes('application/json'))throw Error('Expected JSON from desk, received HTTP '+r.status+'. Check your session and Worker logs.')
+ const body=await r.json()
+ if(!r.ok)throw Error(body.error||'Request failed')
+ return body
+}async function load(){try{let r=await fetch('/api/independent/status');const data=await responseData(r);status.textContent='Published this hour '+(data.hourly?.published||0)+' · Pending '+(data.hourly?.remaining||0)+' · '+data.state;draft.textContent=JSON.stringify(data,null,2)}catch(e){status.textContent=e.message;draft.textContent=""}}async function action(path){status.textContent='Working…';try{const r=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});const d=await responseData(r);await load();if(d.busy||d.disabled)status.textContent=d.state}catch(e){status.textContent=e.message}}document.getElementById('run').onclick=()=>action('/api/independent/research');document.getElementById('reload').onclick=load;load()</script></html>`,{headers:{'Content-Type':'text/html;charset=utf-8','Cache-Control':'no-store','X-Frame-Options':'DENY'}});
   if(u.pathname==='/api/independent/status'){
-   const data=await readJSON(env,'independent-research-status.json',{state:'not run'})
+   const data=await readJSON(env,'v10-status.json',{state:'V10 awaiting initial run'})
+   const last=await readJSON(env,'v10-last-error.json',null)
+   if(last&&(!data.at||last.at>=data.at))data.state='Run failed · showing last recorded totals'
+   else if(data.at&&Date.now()-Date.parse(data.at)>660000)data.state='Delayed · showing last recorded totals'
+   if(data.hour!==Math.floor(Date.now()/3600000)&&data.hourly){
+    data.previousHour=data.hourly
+    data.hourly={published:0,remaining:data.hourly.remaining}
+   }
+   if(principal.owner){data.push=await readJSON(env,'v10-push.json',null);data.lastError=last;data.maintenance=await readJSON(env,'v10-maintenance.json',null)}
    const published=data.hourly?.published||0
    const summary={at:data.at,mode:data.mode,state:data.state,hourly:{published,remaining:data.hourly?.remaining??data.deferredCandidates??0}}
    return json(principal.owner?data:summary)
@@ -61,7 +97,7 @@ export default {
    const d=await readJSON(env,'independent-draft.json',null);if(!d)return json({error:'No draft'},404);
    return json(await applyDraft(env,ctx,d));
   }
-  if(u.pathname==='/api/independent/research'&&req.method==='POST'){try{return json(await desk(env,ctx))}catch(e){return json({error:e.message},502)}}
+  if(u.pathname==='/api/independent/research'&&req.method==='POST'){try{return json(await desk(env,ctx))}catch(e){return json({error:'Research failed. Refresh for the last recorded totals.'},502)}}
   const headers=new Headers(req.headers);headers.delete('oai-authenticated-user-id');headers.delete('authorization');headers.set('oai-authenticated-user-id',principal.id);
   const res=await core.fetch(new Request(req,{headers}),env,ctx);
   const out=new Headers(res.headers);out.set('Cache-Control','private, no-store');out.set('X-Content-Type-Options','nosniff');out.set('X-Frame-Options','DENY');
@@ -125,10 +161,4 @@ export default {
   );
 }
   return new Response(res.body,{status:res.status,headers:out});
- },
- async scheduled(event,env,ctx){
-  env=withStorage(env);
-  try{if(new Date(event.scheduledTime).getUTCMinutes()!==55)await desk(env,ctx)}catch(e){await env.BUCKET.put('independent-research-error.json',JSON.stringify({at:new Date().toISOString(),error:e.message}))}
-  finally{if(new Date(event.scheduledTime).getUTCMinutes()===55){try{if(env.TELEGRAM_ENABLED==='true')await processTelegram(env);else await pruneArticles(env)}catch(e){await env.BUCKET.put('independent-maintenance-error.json',JSON.stringify({at:new Date().toISOString(),error:'Maintenance failed'}))}}}
  }
-};

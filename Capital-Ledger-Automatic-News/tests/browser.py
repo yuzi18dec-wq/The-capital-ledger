@@ -1,0 +1,59 @@
+from playwright.sync_api import sync_playwright
+import time, json, pathlib, os
+os.chdir(os.environ["QA_DIR"])
+now=int(time.time()*1000)
+def story(i):
+ cat=['Companies','Global','Economy','Markets','IPO','Research'][i%6]
+ title=['Acme shares gain after dividend','Federal Reserve holds rates','RBI guidelines for banks','Nifty futures in India','Sample IPO','A study of debt'][i%6]
+ return [cat,'Event · 20 Dec 2026 | event=story-'+str(i)+' | published='+str(now-i*600000)+' | rank='+str(80+i%20),title+' '+str(i),'Summary: Test summary of market activity and stock performance.','Market impact: example','Trusted publisher reporting · Business Standard','https://www.business-standard.com/'+str(i)]
+rows=[story(i) for i in range(63)]
+data={'/api/edition':dict(stories=rows[:12],updatedAt='2026-12-20T11:00:00Z'),'/api/archive':dict(stories=rows),'/api/saved':dict(stories=[rows[-1]]),'/api/preferences':dict(watch=['Acme'],mode='all'),'/api/notifications':dict(items=[],unread=0),'/api/intelligence':dict(companies=[],flows=[],sectors=[]),'/api/market-reports':dict(reports=[])}
+# Duplicate archive row with a different event ID and tracking URL.
+copy=rows[0].copy()
+copy[1]=copy[1].replace('event=story-0','event=old-id')
+copy[6]+='?utm_medium=duplicate'
+data['/api/archive']['stories']=[*rows,copy]
+def route(r):
+ key=r.request.url.split('test')[-1].split('?')[0]
+ if key=='/':return r.fulfill(path='home.html',content_type='text/html')
+ r.fulfill(json=data.get(key,{}))
+with sync_playwright() as p:
+ b=p.chromium.launch(executable_path=os.getenv('CHROMIUM'),args=['--no-sandbox'])
+ for w in [1366,390]:
+  a=b.new_page(viewport=dict(width=w,height=900),has_touch=w==390)
+  a.set_default_timeout(2200)
+  errors=[];a.on('pageerror',lambda e:errors.append(str(e)))
+  a.route('**/*',route);a.goto('https://test/');a.wait_for_function("document.querySelector('#count')?.innerText.includes('63 stories')")
+  def count():return a.inner_text('#count')
+  print(w,count(),a.evaluate('document.body.scrollWidth'))
+  assert '63 stories' in count() and a.evaluate('document.body.scrollWidth')<=w
+  assert a.locator('#deskStrip button').count()==3
+  def topic(t):a.locator('#topics').get_by_text(t,exact=True).click()
+  def go(t):a.locator('#deskStrip').get_by_text(t,exact=True).click()
+  a.click('#show95');assert a.locator('#cards article').count()==63
+  topic('Companies');assert '21 stories' in count(),count()
+  topic('Markets');assert '21 stories' in count(),count()
+  topic('All news');a.select_option('#sort','old');assert a.locator('#cards h3').first.inner_text().endswith('62')
+  a.select_option('#sort','priority');assert a.locator('#cards h3').first.inner_text().endswith('19')
+  a.click('#filterBtn');a.select_option('#time95','Last 2 hours');assert '12 stories' in count(),count()
+  a.select_option('#region95','India');assert '4 stories' in count(),count()
+  a.click('#reset95');a.click('#filterBtn');a.click('#density');a.locator('#cards').get_by_text('Read',exact=True).first.click()
+  assert a.locator('.expanded>p').first.is_visible()
+  a.fill('#q','acme');assert '11 stories' in count()
+  go('Watchlist');assert '11 stories' in count()
+  go('Saved');assert '1 story' in count()
+  go('News');topic('IPO');a.reload();a.wait_for_function("document.querySelector('#count')?.innerText.includes('10 stories')")
+  assert '10 stories' in count() and a.locator('#sort').input_value()=='priority' and a.locator('#cards.compact').count()
+  a.click('#reset95')
+  for i in range(4):
+   a.locator('#tools95 button').nth(i).click()
+   assert a.locator(['#reportPanel','#intelPanel','#intelPanel','#sourcepanel'][i]).is_visible()
+  assert not errors,errors
+  a.route('**/desk-review',lambda r:r.fulfill(path='review.html',content_type='text/html'))
+  a.route('**/api/independent/status',lambda r:r.fulfill(status=502,content_type='text/html',body='<!doctype html>'))
+  a.goto('https://test/desk-review')
+  a.get_by_text('Expected JSON from desk, received HTTP 502',exact=False).wait_for()
+  assert not errors,errors
+  print('PASS',w,'mocked dashboard, navigation, filters and 502 HTML response')
+  a.close()
+ b.close()

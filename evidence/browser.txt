@@ -1,0 +1,4 @@
+1366 63 stories 1366
+PASS 1366 mocked dashboard, navigation, filters and 502 HTML response
+390 63 stories 390
+PASS 390 mocked dashboard, navigation, filters and 502 HTML response

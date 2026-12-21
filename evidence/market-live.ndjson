@@ -1,0 +1,4 @@
+{"at":"2026-12-20T12:55:54.773Z","local":true,"kind":"indices","result":{"indices":"2026-12-18T10:10:00.000Z"},"requests":1,"filings":0,"reports":1}
+{"at":"2026-12-20T12:55:58.562Z","local":true,"kind":"equities","result":{"equities":50,"sessionDate":"2026-12-18"},"requests":3,"filings":0,"quotes":50,"reports":1}
+{"at":"2026-12-20T12:56:03.480Z","local":true,"kind":"flows","result":{"flows":"2026-12-18"},"requests":1,"filings":0,"quotes":50,"flows":1,"reports":1}
+{"at":"2026-12-20T12:56:07.881Z","local":true,"kind":"filings","result":{"filings":20,"results":{"linked":0,"checked":0,"stored":0}},"requests":1,"filings":20,"quotes":50,"flows":1,"reports":1}

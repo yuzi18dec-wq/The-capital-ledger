@@ -1,0 +1,102 @@
+// Each index belongs to one transaction or one reader render. No deletion of stored rows.
+// This class is also used verbatim in the reader, so keep it self contained.
+export class LedgerEvents {
+ constructor(rows=[]){
+  this.ids=new Map()
+  this.keys=new Map()
+  this.memo=new WeakMap()
+  for(const row of rows)this.add(row)
+ }
+ identity(s){
+  if(this.memo.has(s))return this.memo.get(s)
+  const id=s[1].match(/(?:^| \| )event=([^|]+)/i)?.[1].trim().toLowerCase()
+  const pub=Number(s[1].match(/(?:^| \| )published=(\d+)/i)?.[1])
+  const date=s[1].match(/\b(\d{1,2}) (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]* (20\d\d)\b/i)
+  const day=Number.isFinite(pub)?Math.floor((pub+19800000)/86400000):date?Date.parse(date[0]+' 00:00 GMT')/86400000:0
+  let path=''
+  try{
+   const link=new URL(s[6])
+   for(const k of [...link.searchParams.keys()])if(/^(?:utm_|at_|ref$|fbclid|gclid|mc_|output$|amp$|source$)/i.test(k))link.searchParams.delete(k)
+   link.searchParams.sort()
+   const p=link.pathname.replace(/^\/amp\//,'/').replace(/\/amp\/?$|\/$/,'')
+   if(p.length>1&&!/corporate-filings-announcements|livecoverage/.test(p))path=link.hostname.replace(/^(www|m|amp)\./,'')+p+link.search
+  }catch{path=''}
+  let title=s[2].normalize('NFKC').toLowerCase()
+   .replace(/\s+(?:\||[-–—])\s+(?:the economic times|et markets|business standard|reuters|wsj|mint|livemint|stock market news|company business news|today news|cnbc|bbc(?: news)?|financial express)\s*$/i,'')
+   .replace(/^([a-z ]{5,80}):\s*([a-z]{2,8})\s+/,(full,prefix,abbr)=>{
+    const words=prefix.trim().split(/\s+/)
+    if(words.length<abbr.length||words.slice(0,abbr.length).map(w=>w[0]).join('')!==abbr)return full
+    const rest=words.slice(abbr.length)
+    return rest.every(w=>/^(?:acquisitions|news|updates|results)$/.test(w))?abbr+' ':full
+   })
+   .replace(/\b(sale|deal|transaction) (?:emerges (?:as )?(?:the )?marquee deal|leads)$/,'$1')
+   .replace(/\b(?:rs\.?|inr)\s*(?=\d)/g,'₹').replace(/\busd\s*(?=\d)/g,'$')
+   .replace(/(?<=\d),(?=\d)/g,'').replace(/\b(?:per cent|percent)\b/g,'%')
+   .replace(/\bcr\.?\b/g,'crore').replace(/\bmn\b/g,'million').replace(/\bbn\b/g,'billion')
+   .replace(/\b(?:limited|ltd|pvt|private)\b\.?/g,' ')
+   .replace(/\b(?:gives? (?:its )?(?:nod|approval)(?: to)?|gets? (?:the )?(?:nod|approval)|greenlights?|clears?|approved|approves?|approval|nod)\b/g,'approve')
+   .replace(/\b(?:buys?|bought|acquired|acquires?|acquisition|purchase[sd]?)\b/g,'acquire')
+   .replace(/\b(?:raises?|raised)\b/g,'raise').replace(/\b(?:sells?|sold|divests?)\b/g,'sell')
+   .replace(/\b(?:wins?|secures?|bags?|won|receives?)\b/g,'win')
+   .replace(/\b(?:up to|upto|proposal|permission|stakeholding|shareholding)\b/g,w=>/holding/.test(w)?'stake':' ')
+   .replace(/(\d)\.0+(?=\D|$)/g,'$1')
+   .replace(/[^\p{L}\p{N}%₹$€£.]+/gu,' ').replace(/\.(?!\d)/g,' ').replace(/\s+/g,' ').trim()
+  if(/\brbi\b/.test(title)&&/\bapprove\b/.test(title)&&/\bstake\b/.test(title))title=title.replace(/\bacquire\b/g,' ')
+  const words=title.match(/[\p{L}]+/gu)||[]
+  const facts=(title.match(/\d+(?:\.\d+)?|[%₹$€£]|\b(?:crore|million|billion|lakh|bps|trillion)\b/g)||[]).sort().join(',')
+  const stages=Array.from(new Set(words.filter(w=>/^(?:correction|revised|revises|clarifies|amended|amends|withdraws|denies|rejects?|revoked|cancelled|not|no|may|likely|plans?|proposes?|seeks?|approves?|agrees?|completes?|completed|closes?|listed|listing|allotment|filed|files|opens?|falls?|drops?|cuts?|rises?|gains?|up|down|loss|profit|sell|acquire|raise|win)$/.test(w)))).sort().join(',')
+  const tokens=new Set(words.filter(w=>w.length>=2&&!/^(?:the|by|in|to|of|on|from|for|and|with|an|as|its|at|after|gets?|news|announces?|announced|details|update|here|what|know|all|about|today|check|how|why|more|than|into|million|billion|crore|lakh|trillion)$/.test(w)))
+  const recurring=/\b(?:daily|weekly|morning|closing|auction|report|roundup|snapshot|wrap|dividend|market today|trading window)\b/.test(title)
+  const entry={row:s,id,day,path,title,facts,stages,tokens,recurring}
+  this.memo.set(s,entry)
+  return entry
+ }
+ matches(a,b){
+  const samePath=a.path&&a.path===b.path
+  if(a.stages!==b.stages||a.facts!==b.facts)return false
+  if(a.day!==b.day){
+   if(!a.day||!b.day||Math.abs(a.day-b.day)>1||a.recurring||b.recurring)return false
+   if(!samePath&&(!a.facts||a.tokens.size<4))return false
+  }
+  if(a.title===b.title)return true
+  if(samePath&&a.stages===b.stages)return true
+  const big=Math.max(a.tokens.size,b.tokens.size),small=Math.min(a.tokens.size,b.tokens.size)
+  if(small<3||!a.day||!b.day)return false
+  let shared=0
+  for(const w of a.tokens)if(b.tokens.has(w))shared++
+  if(shared===big)return true
+  // A loose comparison needs both a common action and matching figures.
+  // Do not conflate sibling issuers or facilities sharing a generic headline.
+  if(!a.facts||!a.stages||shared<4||shared!==small)return false
+  for(const w of (a.tokens.size>small?a.tokens:b.tokens)){
+   if(!(a.tokens.has(w)&&b.tokens.has(w))&&!/^(?:bank|company|board|regulator|regulatory|companies|deal|stake|equity|worth|order|orders|shares|share|transaction|business|stock|stocks|market|group|india|indian)$/.test(w))return false
+  }
+  return true
+ }
+ buckets(a){
+  const keys=['title:'+a.title]
+  if(a.path)keys.push('url:'+a.path)
+  if(a.tokens.size>=3){
+   const prefix='words:'+a.stages+'|'+a.facts+'|'
+   keys.push(prefix+[...a.tokens].sort().join(' '))
+   if(a.facts&&a.stages)keys.push('action:'+prefix)
+  }
+  return keys
+ }
+ find(row){
+  const a=this.identity(row)
+  if(a.id&&this.ids.has(a.id))return this.ids.get(a.id)
+  for(const k of this.buckets(a))for(const b of this.keys.get(k)||[])if(this.matches(a,b))return b.row
+  return null
+ }
+ add(row){
+  if(this.find(row))return false
+  const a=this.identity(row)
+  if(a.id)this.ids.set(a.id,row)
+  for(const key of this.buckets(a)){
+   if(!this.keys.has(key))this.keys.set(key,[])
+   this.keys.get(key).push(a)
+  }
+  return true
+ }
+}
