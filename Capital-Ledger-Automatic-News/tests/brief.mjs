@@ -111,3 +111,11 @@ test('V11 live headline regressions and unchanged source records',()=>{
   assert.ok(original[4].includes('Unclear'))
  }
 })
+test('11.1 routine versus material examples',()=>{
+ for(const t of ['Vineet Laboratories Limited — Clarification - Financial Results','Bandhan S&P BSE SENSEX ETF (540154) — Declaration of MF NAV as on 18th December 2026','Idbi Capital Markets & Securities Limited — Credit rating']){
+  assert.equal(editorial(t).routine,true);assert.equal(editorial(t).main,false)
+ }
+ assert.ok(editorial('ABC credit rating downgraded').main)
+ const summary=checkedBrief('Why small-cap renewable energy stock snapped 7-day losing streak, jumps 9% despite Sensex, Nifty fall? Target, returns')[0]
+ assert.match(summary,/rose 9%.*7-day losing streak/)
+})
