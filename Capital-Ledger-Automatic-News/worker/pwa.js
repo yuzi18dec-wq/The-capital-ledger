@@ -92,7 +92,7 @@ const appSource=String.raw`function app(vault){
 }
 `
 export function decorate(page){
- return page.replace('V9.5','V9.6').replace('<div id="tools95"></div>', '<div id="tools95"></div><button id="install96">Install app</button><p id="offline96" hidden>Offline · Previously loaded news may be outdated.</p>').replace('</body>',()=>`
+ return page.replace('V9.5','V10').replace('<div id="tools95"></div>', '<div id="tools95"></div><button id="install96">Install app</button><p id="offline96" hidden>Offline · Previously loaded news may be outdated.</p>').replace('</body>',()=>`
 <style>#install96,#app96 button{background:#13644e;color:white;border:none;border-radius:8px;font:600 14px system-ui;padding:10px 14px}#install96{margin:8px 0}#app96{color:var(--ink);background:var(--paper);border:1px solid var(--line);border-radius:16px;width:min(480px,92vw);max-height:88vh;padding:22px}#app96::backdrop{background:#091c20aa}#app96 input{display:block;width:100%;padding:12px;margin:10px 0;font-size:16px}#app96 button{margin:4px 0}#close96{float:right}#msg96{font-weight:600}</style>
 <dialog id="app96" aria-label="App settings"><button id="close96">Close</button><h2>The Capital Ledger</h2><p id="guide96"></p><button id="native96" hidden>Install now</button>
 <h3>Offline edition</h3><p>Save the current news edition on a personal device. Use a separate passphrase of at least 12 characters. It cannot be recovered. One encrypted copy per browser remains until replaced, deleted or signed out here. Account suspension cannot remotely erase it.</p>

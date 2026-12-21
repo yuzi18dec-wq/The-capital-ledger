@@ -4,6 +4,7 @@ compatibility_date = "2026-12-13"
 workers_dev = true
 preview_urls = false
 [vars]
+V10_EXECUTOR = "worker"
 AUTO_PUBLISH = "true"
 TELEGRAM_ENABLED = "false"
 TELEGRAM_BOT_USERNAME = "CapitalLedgerNews_bot"

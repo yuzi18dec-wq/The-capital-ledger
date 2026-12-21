@@ -1,0 +1,7 @@
+{"version":10,"at":"2026-12-21T02:23:28.605Z","counts":{"published":40,"attempts":88,"batches":1,"rejections":{},"pageRequests":0,"remaining":48,"rejected":0},"fetches":2,"errors":["Tavily unconfigured"]}
+Tick 1 ok 40 added 48 pending
+{"version":10,"at":"2026-12-21T02:23:28.670Z","counts":{"published":80,"attempts":136,"batches":2,"rejections":{},"pageRequests":0,"remaining":8,"rejected":0},"fetches":2,"errors":[]}
+Tick 2 ok 40 added 8 pending
+{"version":10,"at":"2026-12-21T02:23:28.728Z","counts":{"published":88,"attempts":144,"batches":3,"rejections":{},"pageRequests":0,"remaining":0,"rejected":0},"fetches":2,"errors":[]}
+Tick 3 ok 8 added 0 pending
+PASS local workerd, simulated RSS, local Miniflare D1, 88 archive and 88 edition, legacy unchanged, status 401 and manifest 200

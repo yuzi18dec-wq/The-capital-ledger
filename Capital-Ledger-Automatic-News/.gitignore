@@ -1,0 +1,10 @@
+.wrangler/
+node_modules/
+.env*
+.dev.vars*
+*.sql
+*.sqlite*
+*.db
+__pycache__/
+verified.json
+*.log

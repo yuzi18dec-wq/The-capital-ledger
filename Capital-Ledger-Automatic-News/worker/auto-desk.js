@@ -1,19 +1,22 @@
+import {LedgerEvents} from './events.js'
 import {calendar,localStamp,indianAuthority,officialFields} from './dates.js';
 import {collectMarket} from './market.js';
 // Source-only independent desk. No AI calls. Keep the existing core, auth, storage and cron.
-import {read,readJSON,archiveRead,publish,valid,equivalent,meta,withinRetention} from './core.js';
+import {atomic} from './storage.js';
+import {stageEdition,sendPush,read,readJSON,archiveRead,valid,meta} from './core.js';
 const PRIMARY=['nseindia.com','nseindia.in','bseindia.com','sebi.gov.in','rbi.org.in','federalreserve.gov','pib.gov.in','mospi.gov.in','sec.gov','treasury.gov','bls.gov','bea.gov','nsdl.co.in','icra.in','careratings.com','crisilratings.com','indiaratings.co.in','cci.gov.in','ibbi.gov.in','nclt.gov.in','mca.gov.in','dgft.gov.in','finmin.gov.in','adanienterprises.com','adani.com','ecb.europa.eu','imf.org','worldbank.org','bankofengland.co.uk','eia.gov'];
 const NEWS=['livemint.com','economictimes.indiatimes.com','business-standard.com','reuters.com','apnews.com','moneycontrol.com','cnbctv18.com','ndtvprofit.com','thehindubusinessline.com','financialexpress.com','ft.com','bloomberg.com','cnbc.com','wsj.com','bbc.com','bbc.co.uk','bbci.co.uk','asia.nikkei.com'];
 const FEEDS=[['NSE announcements','https://nsearchives.nseindia.com/content/RSS/Online_announcements.xml'],['NSE financial results','https://nsearchives.nseindia.com/content/RSS/Financial_Results.xml'],['SEBI','https://www.sebi.gov.in/sebirss.xml'],['RBI press releases','https://rbi.org.in/pressreleases_rss.xml'],['RBI notifications','https://rbi.org.in/notifications_rss.xml'],['Federal Reserve','https://www.federalreserve.gov/feeds/press_all.xml'],['SEC','https://www.sec.gov/news/pressreleases.rss'],['ECB','https://www.ecb.europa.eu/rss/press.html']];
 const NEWS_FEEDS=[['Business Standard companies','https://www.business-standard.com/rss/companies-101.rss'],['ET industry','https://economictimes.indiatimes.com/industry/rssfeeds/13352306.cms'],['Economic Times','https://economictimes.indiatimes.com/rssfeedstopstories.cms'],['ET Markets','https://economictimes.indiatimes.com/markets/rssfeeds/1977021501.cms'],['Mint','https://www.livemint.com/rss/news'],['Mint Markets','https://www.livemint.com/rss/markets'],['Moneycontrol','https://www.moneycontrol.com/rss/business.xml'],['CNBC','https://www.cnbc.com/id/10001147/device/rss/rss.html'],['BBC Business','https://feeds.bbci.co.uk/news/business/rss.xml'],['ET Economy','https://economictimes.indiatimes.com/news/economy/rssfeeds/1373380680.cms'],['Mint Companies','https://www.livemint.com/rss/companies'],['CNBC World','https://www.cnbc.com/id/100727362/device/rss/rss.html'],['Financial Express','https://www.financialexpress.com/feed/'],['Business Standard','https://www.business-standard.com/rss/home_page_top_stories.rss']];
 const GROUPS=[['economictimes.indiatimes.com','livemint.com','business-standard.com','moneycontrol.com','thehindubusinessline.com'],['reuters.com','apnews.com','ft.com','bloomberg.com','wsj.com','bbc.com','asia.nikkei.com'],['cnbctv18.com','ndtvprofit.com','financialexpress.com','moneycontrol.com','business-standard.com']];
 const QUERIES=['India NSE BSE corporate announcements material acquisition order capex funding earnings credit rating','India IPO SEBI DRHP RHP observations offer allotment listing','India RBI SEBI cabinet trade fiscal policy regulation government','India companies corporate earnings debt refinancing ratings governance exchange filings','Global Federal Reserve ECB US Treasury trade policy sanctions central bank economic releases','India financial regulation SEBI RBI NSE BSE prominent corporate announcement'];
-const clean=x=>String(x??'').replace(/<!\[CDATA\[|\]\]>/g,'').replace(/<[^>]*>/g,' ').replace(/&(?:amp|lt|gt|quot|apos|#39|nbsp);/g,m=>({'&amp;':'&','&lt;':'<','&gt;':'>','&quot;':'"','&apos;':"'",'&#39;':"'",'&nbsp;':' '})[m]).replace(/\s+/g,' ').trim();
+const clean=x=>String(x??'').replace(/&#(x[0-9a-f]+|\d+);/gi,(_,v)=>{const n=v[0].toLowerCase()==='x'?parseInt(v.slice(1),16):Number(v);return n>0&&n<=1114111?String.fromCodePoint(n):''}).replace(/<!\[CDATA\[|\]\]>/g,'').replace(/<[^>]*>/g,' ').replace(/&(?:amp|lt|gt|quot|apos|#39|nbsp);/g,m=>({'&amp;':'&','&lt;':'<','&gt;':'>','&quot;':'"','&apos;':"'",'&#39;':"'",'&nbsp;':' '})[m]).replace(/\s+/g,' ').trim();
 const norm=x=>clean(x).normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu,' ').trim();
 function domain(s,ds){try{const h=new URL(s).hostname;return ds.find(d=>h===d||h.endsWith('.'+d))||''}catch{return ''}}
 function url(s){try{let u=new URL(s);if(u.protocol!=='https:'||u.username||u.password||u.port||!domain(s,[...PRIMARY,...NEWS]))return '';u.hash='';for(let k of [...u.searchParams.keys()])if(/^utm_|^fbclid$/i.test(k))u.searchParams.delete(k);return u.href}catch{return ''}}
 const ist=t=>new Date(t+19800000).toISOString().slice(0,10);
-const dateTag=d=>new Date(d+'T12:00:00Z').toLocaleDateString('en-GB',{day:'numeric',month:'short',year:'numeric',timeZone:'UTC'});
+const fmt=new Intl.DateTimeFormat('en-GB',{day:'numeric',month:'short',year:'numeric',timeZone:'UTC'})
+const dateTag=d=>fmt.format(new Date(d+'T12:00:00Z'))
 export function pubTime(s){s=clean(s);
  if(/^\d{4}-\d\d-\d\d[T ]/.test(s)&&!calendar(s.slice(0,10)))return NaN;
  if(/\bIST$/i.test(s)&&Number.isFinite(localStamp(s)))return localStamp(s);if(/^(?:\d{10}|\d{13})$/.test(s))return Number(s)*(s.length===10?1000:1);
@@ -21,17 +24,9 @@ export function pubTime(s){s=clean(s);
  if(!s||! /\d{1,2}:\d{2}/.test(s)||!/(?:Z|[+-]\d{2}:?\d{2}|GMT|UTC|IST)(?:\s*\([^)]*\))?$/i.test(s))return NaN;return Date.parse(s.replace(/\bIST$/i,'+0530'))}
 const HOUR=3600000, RECOVERY=24*HOUR;
 const highRisk=a=>a.risk||/\b(?:is believed to|is looking to|is in discussions|weighs|is exploring|might be|is said to|may reportedly|likely to|reportedly|is expected to)\b/i.test(a.title)||/\b(?:may|might|could|likely to|in talks to|said to|is considering|plans? reportedly|set to)\s+(?:be\s+)?(?:invest|acquire|merge|buy|raise|cut|increase|sell|launch|sign|take|approve|announce|impose|win|lay off|halt|exit|expand)\b/i.test([a.originalTitle,a.title].join(' '))||[a.originalTitle,a.title,a.description,a.feedDescription,a.body?.slice(0,600)].some(t=>/\b(?:anonymous|unnamed sources?|unconfirmed|alleg(?:ed|es|ations?)|reportedly|rumou?rs?|sources? (?:say|said|familiar|told)|people (?:familiar|with knowledge)|according to sources|mulls|may be considering|could (?:buy|sell|acquire|merge|launch|raise|take over)|denies|claims? that|according to people|insiders say|speculation|report suggests)\b/i.test(t||''));
-const significant=a=>{
- const r=classifyCandidate(a,domain(a.url,[...PRIMARY,...NEWS]));
- return !!r&&!/Market snapshot|Liquidity operations/.test(r[1])&&!/weekly (?:loss|gain)|roundup|market today|week ahead/i.test(a.title);
-};
 const dated=a=>!!a.dateOnly&&indianAuthority(domain(a.url,PRIMARY))&&!!calendar(a.releaseDay);
 const current=(a,now)=>dated(a)?a.releaseDay===ist(now):recent(a.time,now);
-function eligibleTime(a,start,end){if(dated(a))return significant(a);return inWindow(a,start,end)||(Number.isFinite(a.time)&&a.time>=end-RECOVERY&&a.time<start&&significant(a));}
 const recent=(t,now)=>Number.isFinite(t)&&t<=now&&t>now-RECOVERY;
-function inWindow(a,start,end){return Number.isFinite(a.time)&&a.time>=start&&a.time<end;}
-function priority(a,now){const host=domain(a.url,[...PRIMARY,...NEWS]);const r=classify(a.title,host);if(!a.feed&&recent(a.searchTime,now))a={...a,time:a.searchTime};return (Number.isFinite(a.time)&&now-a.time<=HOUR?200: Number.isFinite(a.time)&&now-a.time<=2*HOUR?100:0)+(r?40:0)+(r&&!/Market snapshot|Liquidity operations/.test(r[1])?20:0)+(domain(a.url,PRIMARY)?8:5)+(a.feed?5:0)+(a.queuedAt?Math.min(20,(now-a.queuedAt)/HOUR):0)+(Number.isFinite(a.time)?Math.max(0,10-(now-a.time)/HOUR):0);}
-
 function xml(s,k){return clean(s.match(new RegExp('<'+k+'(?:\\s[^>]*)?>([\\s\\S]*?)<\\/'+k+'>','i'))?.[1]||'')}
 export function feedItems(raw,label,now,stats={}){
  const entries=[...raw.matchAll(/<(item|entry)(?:\s[^>]*)?>([\s\S]*?)<\/\1>/gi)];
@@ -39,27 +34,31 @@ export function feedItems(raw,label,now,stats={}){
  const rows=[];
  for(const [,tag,b] of entries){
   const links=[...b.matchAll(/<link\b[^>]*>/gi)].map(x=>attributes(x[0]));
-  const link=url(xml(b,'link')||links.find(x=>x.href&&(!x.rel||x.rel==='alternate'))?.href||xml(b,'guid'));
-  const title=xml(b,'title');
-  if(!title||!link){stats.invalidItems++;continue;}
+  const rawLink=xml(b,'link')||links.find(x=>x.href&&(!x.rel||x.rel==='alternate'))?.href||xml(b,'guid')
+  const listing=!rawLink&&label==='NSE announcements'
+  const link=listing?'https://www.nseindia.in/companies-listing/corporate-filings-announcements':url(rawLink)
+  if(listing)stats.listingOnly=(stats.listingOnly||0)+1
+  let title=xml(b,'title')
+  const description=xml(b,'description')||xml(b,'summary')
+  if(title&&exchange(host(link))&&description){
+   const subject=description.split(/\|SUBJECT:\s*/i).at(-1).trim()
+   if(subject&&subject!==title)title+=' — '+subject.slice(0,350)
+  }
+  if(!title||!link){stats.invalidItems++;const reason=!title?'missingTitle':!rawLink?'missingLink':'invalidLink';stats[reason]=(stats[reason]||0)+1;continue;}
   const own=indianAuthority(domain(link,PRIMARY))
-  const fields=['pubDate','dc:date','published','dcterms:issued','dc:issued','publicationDate'].map(k=>({kind:k,raw:xml(b,k)})).filter(x=>x.raw)
+  const local=own||['livemint.com','economictimes.indiatimes.com','business-standard.com','moneycontrol.com','financialexpress.com'].includes(host(link))
+  const fields=['pubDate','dc:date','published','dcterms:issued','dc:issued','publicationDate','datePublished','dcterms:created','publishedDate'].map(k=>({kind:k,raw:xml(b,k)})).filter(x=>x.raw)
   const feedDays=own?[...new Set(fields.map(x=>calendar(x.raw)).filter(Boolean))]:[]
-  const stamps=fields.map(x=>({...x,time:Number.isFinite(pubTime(x.raw))?pubTime(x.raw):own?localStamp(x.raw):NaN})).filter(x=>Number.isFinite(x.time));
+  const stamps=fields.map(x=>({...x,time:Number.isFinite(pubTime(x.raw))?pubTime(x.raw):local?localStamp(x.raw):NaN})).filter(x=>Number.isFinite(x.time));
   const times=stamps.map(x=>x.time);
   const conflict=times.length>1&&Math.max(...times)-Math.min(...times)>300000||feedDays.length>1||times.length>0&&feedDays.some(d=>d!==ist(Math.min(...times)));
   const time=times.length&&!conflict?Math.min(...times):null;
-  if(time!==null&&!recent(time,now)){stats.outsideRecovery++;continue;}
+  if(time!==null&&time<=now-RECOVERY){stats.outsideRecovery++;continue;}
   if(conflict)stats.conflicts++
   else if(time===null&&feedDays.length===1)stats.dateOnly++
-  rows.push({title,url:link,time,feedDays,feedTimes:stamps,feedConflict:conflict,label,feed:true,feedDescription:(xml(b,'description')||xml(b,'summary')).slice(0,1500),feedAuthor:xml(b,'dc:creator')||xml(b,'name')});
+  rows.push({title,listing,url:link,time,feedDays,feedTimes:stamps,feedConflict:conflict,label,feed:true,feedDescription:(xml(b,'description')||xml(b,'summary')).slice(0,1500),feedAuthor:xml(b,'dc:creator')||xml(b,'name')});
  }
  return rows;
-}
-function sameApproval(a,b){
- const tokens=t=>norm(t).split(' ').filter(w=>w.length>3&&!/^(?:bank|stake|acquire|proposal|about|deal|approves|approved|gets|stock|market|news|business|today|shares|acquisition|approval|percent|limited)$/.test(w));
- const approval=t=>/\brbi\b/i.test(t)&&/\b(?:nod|approves?|approval|clears?)\b/i.test(t)&&/acqui|stake/i.test(t)&&!/\b(?:not|denied|withdrawn|revoked|rejects?|extends?|expired|seeks?|awaits?)\b/i.test(t);
- return approval(a)&&approval(b)&&nums(a)&&nums(a)===nums(b)&&new Set(tokens(a).filter(w=>tokens(b).includes(w))).size>=3;
 }
 const words=x=>new Set(norm(x).split(' ').filter(w=>w.length>2&&!['the','and','for','from','with','india','limited','ltd','crore','update','company','announces','announced','announces'].includes(w)));
 function similarity(a,b){let x=words(a),y=words(b),n=[...x].filter(w=>y.has(w)).length;return n/Math.max(x.size,y.size,1)}
@@ -71,19 +70,6 @@ function overlap(t,u){
  return common/Math.max(1,Math.max(x.size,y.size))
 }
 function revision(t){return /\b(?:corrects?|correction|revised|withdraws?|revokes?|denies|cancels?|reverses?|clarifies?|amends?|retracts?|updated?)\b/i.test(t)}
-function sameEvent(o,t,u,d){
- if(!Array.isArray(o)||o.length!==7)return false
- const prior=dateOf(o),day=d?.toLowerCase().replace(/^0/,'')
- const sameURL=url(o[6])===u,exact=norm(o[2])===norm(t)
- if(sameURL&&exact&&!(prior&&day&&prior!==day&&/market snapshot|closing bell|auction results|weekly statistical supplement|daily report/i.test(t)))return true
- if(prior&&day&&prior!==day)return Math.abs(Date.parse(prior)-Date.parse(day))<=86400000&&!!sameApproval(o[2],t)&&revision(t)===revision(o[2])
- if(exact)return true
- if(revision(t)!==revision(o[2])||nums(t)!==nums(o[2]))return false
- if(/\b(?:rise|rises|gains|up|increases|approves|acquires)\b/i.test(t)!==/\b(?:rise|rises|gains|up|increases|approves|acquires)\b/i.test(o[2])&&!sameApproval(o[2],t))return false
- return !!sameApproval(o[2],t)||overlap(o[2],t)>=(sameURL ? .67 : .80)
-}
-export function duplicate(s,rows){return rows.some(o=>equivalent(o,s)||sameEvent(o,s[2],url(s[6]),dateOf(s)))}
-
 const RULES=[
  ['Companies','Filings & governance',/ — (?:announcement under regulation [\d ()-]+ )?\b(?:credit rating|insolvency|merger|acquisition|resignation|order win|stock split|bonus issue|capital raising|financial results|dividend|buyback)\b$/i,'Review the exchange attachment for the board decision, applicable period and effective date.'],
  ['Economy','Regulation',/\b(?:amendment directions?|repeal directions?|advertisement code|framework for electronic gold receipts|branch authorisation|revised guidelines|swap facility for FCNR|monetary policy committee meeting|minutes of the monetary policy committee)\b/i,'Check the entities covered, commencement date and transition deadlines before assessing costs.'],
@@ -156,14 +142,14 @@ function classifyCandidate(a,host){
  if(/\b(?:vehicle|automobile|manufactur|industry|bank|energy|export|import)/i.test(context)&&/\b(?:safety norms|regulation|regulatory|compliance|anti-dumping duty|mandatory standards)\b/i.test(context))return ['Economy','Regulation',null,'Monitor compliance costs, implementation dates and sector exposure.'];
  return null;
 }
-async function limitedText(r,limit=400000){if(!r.body)return '';const rd=r.body.getReader(),dec=new TextDecoder();let size=0,out='';try{while(size<limit){const {done,value}=await rd.read();if(done)break;const chunk=value.subarray(0,limit-size);size+=chunk.length;out+=dec.decode(chunk,{stream:true});}return out+dec.decode()}finally{try{await rd.cancel()}catch{}}}
-async function fetchSafe(u,budget){for(let n=0;n<=2;n++){if(!url(u))throw Error('disallowed source');if(budget){if(budget.remaining<=0)throw Error('Resource budget exhausted');budget.remaining--;}let r=await fetch(u,{redirect:'manual',signal:AbortSignal.timeout(12000),headers:{Accept:'text/html, application/rss+xml, application/xml, text/xml, */*'}});if(r.status>=300&&r.status<400){let next=r.headers.get('location');if(!next)throw Error('redirect missing target');try{await r.body?.cancel()}catch{};u=new URL(next,u).href;continue;}if(!r.ok){try{await r.body?.cancel()}catch{}throw Error('HTTP '+r.status);}return {response:r,url:url(u)}}throw Error('too many redirects')}
+async function limitedText(r,limit=400000){if(!r.body)return '';const rd=r.body.getReader(),dec=new TextDecoder();let size=0,out='';try{while(size<limit){const {done,value}=await rd.read();if(done)break;const chunk=value.subarray(0,limit-size);size+=chunk.length;out+=dec.decode(chunk,{stream:true});}if(size>=limit)throw Error('Response too large');return out+dec.decode()}finally{try{await rd.cancel()}catch{}}}
+async function fetchSafe(u,budget){const origin=publisher(u);for(let n=0;n<=2;n++){if(!url(u)||publisher(u)!==origin)throw Error('disallowed source');if(budget){if(budget.remaining<=0)throw Error('Resource budget exhausted');budget.remaining--;}let r=await fetch(u,{redirect:'manual',signal:AbortSignal.timeout(12000),headers:{Accept:'text/html, application/rss+xml, application/xml, text/xml, */*'}});if(r.status>=300&&r.status<400){let next=r.headers.get('location');if(!next)throw Error('redirect missing target');try{await r.body?.cancel()}catch{};u=new URL(next,u).href;continue;}if(!r.ok){try{await r.body?.cancel()}catch{}throw Error('HTTP '+r.status);}return {response:r,url:url(u)}}throw Error('too many redirects')}
 function attributes(tag){let a={};for(let m of tag.matchAll(/([\w:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/g))a[m[1].toLowerCase()]=m[2]??m[3]??m[4];return a}
 export function articleInfo(html,host=''){
  const days=[],official=indianAuthority(host);
  let title='', dates=[], timestampEvidence=[], description='', author='', body='';
  const add=(kind,raw)=>{let time=pubTime(raw);
- if(official&&!Number.isFinite(time))time=localStamp(raw);
+ if((official||['livemint.com','business-standard.com','economictimes.indiatimes.com','financialexpress.com','moneycontrol.com'].includes(host))&&!Number.isFinite(time))time=localStamp(raw);
  if(official&&!/modified|updated/i.test(kind)&&calendar(raw)){days.push(calendar(raw));timestampEvidence.push({kind,day:calendar(raw)})}
  if(Number.isFinite(time)){timestampEvidence.push({kind,raw:String(raw),time});if(!/modified|updated/i.test(kind))dates.push(time);}};
  const head=html.split(/<\/head>/i)[0];
@@ -184,15 +170,19 @@ export function articleInfo(html,host=''){
   for(const value of officialFields(html))add('official:release',value);
   title ||= clean(html.match(/<title\b[^>]*>([\s\S]*?)<\/title>/i)?.[1]).replace(/^(?:SEBI|Reserve Bank of India)\s*[-|:]\s*/i,'');
  }
+ const standalone=[...html.matchAll(/<time\b[^>]*>/gi)].map(t=>attributes(t[0]))
+ if(!dates.length&&standalone.length===1&&/<article\b/i.test(html)&&!standalone[0].class&&!standalone[0].itemprop&& !/updated|modified/i.test(html.slice(Math.max(0,html.indexOf('<time')-60),html.indexOf('<time'))))add('article:time',standalone[0].datetime)
  const good=dates.filter(Number.isFinite),conflict=good.length>1&&Math.max(...good)-Math.min(...good)>300000;return {title,time:good.length&&!conflict?Math.min(...good):NaN,dateConflict:conflict,days:[...new Set(days)],timestampEvidence,description,author,body:body.slice(0,12000)};
 }
-async function search(env,now,primary,health){
+async function search(env,now,primary,health,usage){
  const hour=Math.floor(now/3600000); const q=primary?QUERIES[Math.floor(hour/4)%QUERIES.length]:["India corporate earnings acquisitions orders capital raising IPO actual announcements","India economy RBI SEBI fiscal policy trade inflation banking actual developments","Global economy central banks trade sanctions earnings financial markets actual developments"][hour%3];
  const domains=(primary?PRIMARY:GROUPS[Math.floor(hour/3)%GROUPS.length]).filter(h=>!(health['host:'+h]?.retryAt>now));
  if(!domains.length)throw Error('No active search domains');
- const r=await fetch('https://api.tavily.com/search',{method:'POST',headers:{Authorization:'Bearer '+env.TAVILY_API_KEY,'Content-Type':'application/json'},body:JSON.stringify({query:q,topic:primary?'general':'news',time_range:primary?'week':'day',search_depth:'basic',auto_parameters:false,max_results:15,include_domains:domains,include_answer:false,include_raw_content:false}),signal:AbortSignal.timeout(18000)});
- if(!r.ok)throw Error('Tavily HTTP '+r.status);
- const data=await r.json();return (data.results||[]).map(x=>({url:url(x.url),title:clean(x.title),label:domain(x.url,primary?PRIMARY:NEWS),feed:false,searchDescription:clean(x.content).slice(0,700),searchTime:pubTime(x.published_date)})).filter(x=>x.url&&x.title&&x.label);
+ const r=await fetch('https://api.tavily.com/search',{method:'POST',redirect:'error',headers:{Authorization:'Bearer '+env.TAVILY_API_KEY,'Content-Type':'application/json'},body:JSON.stringify({query:q,topic:primary?'general':'news',time_range:'day',include_published_date:true,include_usage:true,search_depth:'basic',auto_parameters:false,max_results:15,include_domains:domains,include_answer:false,include_raw_content:false}),signal:AbortSignal.timeout(18000)});
+ if(!r.ok){await r.body?.cancel();throw Error('Tavily HTTP '+r.status)}
+ const data=JSON.parse(await limitedText(r));usage.credits=data.usage?.credits??null
+ if(!Array.isArray(data.results))throw Error('Invalid search payload')
+ return data.results.map(x=>({url:url(x.url),title:clean(x.title),label:domain(x.url,primary?PRIMARY:NEWS),feed:false,searchDescription:clean(x.content).slice(0,700),searchTime:pubTime(x.published_date)})).filter(x=>x.url&&x.title&&x.label);
 }
 // Atomic reservation before every API request; failed requests count conservatively.
 export async function reserveSearch(env,now){
@@ -203,26 +193,21 @@ export async function reserveSearch(env,now){
  const r=await env.DB.prepare('INSERT INTO ledger_documents(key,value) VALUES (?,1) ON CONFLICT(key) DO UPDATE SET value=CAST(CAST(ledger_documents.value AS INTEGER)+1 AS TEXT) WHERE CAST(ledger_documents.value AS INTEGER) < ?').bind(key,cap).run();
  return !!r.meta?.changes;
 }
-export function editorialScore(a,now){
- const host=domain(a.url,PRIMARY)||domain(a.url,NEWS),rule=classifyCandidate(a,host);
- if(!host||!rule||!current(a,now))return 0;
- const material=/Market snapshot|Liquidity operations/.test(rule[1])?3:4;
- const credibility=domain(a.url,PRIMARY)?5:4;
- const freshness=dated(a)?4:now-a.time<12*3600000?5:now-a.time<24*3600000?4:3;
- // Novelty is enforced separately by archive comparison; this is a rule-based proxy.
- const relevance=/Market snapshot|Liquidity operations/.test(rule[1])?3:5;
- return material*5+credibility*5+relevance*4+freshness*3+15;
-}
 const agency=a=>a.wire||/\b(?:reuters|associated press|pti|afp|bloomberg|press trust of india|ians|ani|dow jones)\b/i.test([a.author,a.feedAuthor,a.description?.slice(0,100)].join(' '));
-const family=h=>/^bbc/.test(h)?'bbc':h;
+const family=h=>/^bbc/.test(h)?'bbc':h==='nseindia.in'?'nseindia.com':h;
+const host=u=>domain(u,[...PRIMARY,...NEWS])
+const publisher=u=>family(host(u))
+export const feeds=[...FEEDS,['BSE announcements','https://www.bseindia.com/data/xml/announcements.xml'],...NEWS_FEEDS]
+const exchange=h=>['nseindia.com','bseindia.com'].includes(family(h))
+
 const usable=a=>!!url(a.url)&&!!clean(a.title)&&(Number.isFinite(a.time)||dated(a))&&!a.dateConflict&&(a.pageMatched||a.feedOnly);
 const independentText=a=>clean(a.description||a.body||'').slice(0,600);
 function identity(rule,title,date){let t=norm(title),h=2166136261;for(let c of t){h=Math.imul(h^c.charCodeAt(0),16777619)}return norm(rule[1]).replace(/ /g,'-')+'-'+(h>>>0).toString(36)+'-'+date}
 export function corroborates(a,b){
- const h1=domain(a.url,NEWS),h2=domain(b.url,NEWS)||domain(b.url,PRIMARY);
- if(!Number.isFinite(a.time)||!Number.isFinite(b.time)||!h1||!h2||family(h1)===family(h2)||!a.pageMatched||!b.pageMatched||!usable(a)||!usable(b)||Math.abs(a.time-b.time)>RECOVERY||agency(a)||agency(b)||highRisk(b))return false;
+ const h1=domain(a.url,NEWS)||domain(a.url,PRIMARY),h2=domain(b.url,NEWS)||domain(b.url,PRIMARY);
+ if(!Number.isFinite(a.time)||!Number.isFinite(b.time)||highRisk(a)||!h1||!h2||family(h1)===family(h2)||!a.pageMatched||!b.pageMatched||!usable(a)||!usable(b)||Math.abs(a.time-b.time)>RECOVERY||agency(a)||agency(b)||highRisk(b))return false;
  const t=independentText(a),u=independentText(b);
- if(!a.author||(!b.author&&!domain(b.url,PRIMARY))||norm(a.author)===norm(b.author)||words(t).size<8||words(u).size<8||similarity(t,u)>.8||norm(a.title)===norm(b.title))return false;
+ if((!a.author&&!domain(a.url,PRIMARY))||(!b.author&&!domain(b.url,PRIMARY))||norm(a.author)===norm(b.author)||words(t).size<8||words(u).size<8||similarity(t,u)>.8||norm(a.title)===norm(b.title))return false;
  if(/\b(?:not|no|denies|denied|rejects?|refutes?|false|without|cancelled)\b/i.test([a.title,b.title,t,u].join(' ')))return false;
  const direction=x=>/\b(?:rises?|rose|up|raises?|increases?|gains?|buys?)\b/i.test(x)?1:/\b(?:falls?|fell|down|cuts?|reduces?|drops?|sells?)\b/i.test(x)?-1:0;
  const units=x=>(x.toLowerCase().replace(/\busd\b/g,'$').replace(/\binr\b/g,'₹').replace(/\b(?:percent|per cent)\b/g,'%').match(/[$₹€£%]|\b(?:usd|inr|eur|million|billion|trillion|crore|lakh|percent|per cent)\b/g)||[]).sort().join('|');
@@ -233,294 +218,325 @@ export function corroborates(a,b){
  const names=x=>x.split(' | ')[0].replace(/ - (?:The Economic Times|Reuters|WSJ|Mint)$/i,'').match(/\b[A-Z][a-zA-Z]{2,}\b/g)?.filter(w=>!/^(?:Sources|Report|Breaking|Exclusive|New|The|News|Markets|Today)$/.test(w))||[];
  return !!r1&&!!r2&&r1[0]===r2[0]&&r1[1]===r2[1]&&overlap(a.title,b.title)>=.55&&names(a.title).length>0&&names(a.title).every(w=>names(b.title).includes(w))&&similarity(t,u)>.12;
 }
-export function story(a,now,confirm=null){
- const primary=domain(a.url,PRIMARY),host=primary||domain(a.url,NEWS);
- if(!host||!usable(a)||!current(a,now)||(highRisk(a)&&(!confirm||!corroborates(a,confirm))))return null;
- const rule=classifyCandidate(a,host);if(!rule)return null;
- const d=dated(a)?a.releaseDay:ist(a.time),title=a.title.replace(/\s+[|–-]\s+(?:SEBI|RBI|Federal Reserve Board)$/i,'').trim(),label=primary?'Primary source':confirm?'Corroborated reporting':'Trusted publisher reporting';
- const basis=a.feedOnly?'Publisher feed headline': 'Publisher page headline';
- const original=dated(a)?'Official release '+dateTag(d)+' (time undisclosed)':new Date(a.time).toLocaleString('en-IN',{timeZone:'Asia/Kolkata'})+' IST'
- const details=clean(a.description||a.feedDescription||'')
- const brief=details&&details.length<=420&&words(details).size>=6&&norm(details)!==norm(title)&&
-  [...words(title)].some(k=>k.length>=4&&words(details).has(k))&&!/subscribe|sign in|cookie|javascript enabled|paywall|access denied/i.test(details)?
-  details.split(/(?<=[.!?])\s/)[0].split(/\s+/).length<=25?details.split(/(?<=[.!?])\s/)[0]:'':''
- const summary='Summary: '+(brief?host+' reports “'+brief+'”':basis+' from '+host+'. No additional details available.')+' · '+original+
-  (dated(a)?' · Date-only notice':a.time<Math.floor(now/HOUR)*HOUR-2*HOUR?' · Recovered coverage.':'')
- const company=clean(a.company||title.match(/^(.{2,65}?)\s+(?:reports?|posts?|announces?|wins?|invests?|acquires?|raises?|secures?|files?|to invest|to acquire)\b/i)?.[1]||'').replace(/[|=]/g,' ')
- const stamps=' | discovered='+a.queuedAt+' | checked='+now+(dated(a)?' | dayOnly='+d:' | published='+a.time)
- const tags=stamps+' | rank='+editorialScore(a,now)+(company&&['Companies','IPO'].includes(rule[0])?' | company='+company.slice(0,80):'')
-
- const concept=/Earnings|Expansion|Corporate action/.test(rule[1])?'Cash flow, ROIC and valuation':/Debt|Credit|Liquidity|Monetary/.test(rule[1])?'Credit risk, yields and discount rates':/Politics|Policy|Supply|Regulation/.test(rule[1])?'Policy transmission, supply shocks and sector exposure':'Risk, demand and asset pricing';
- const impact='Market impact: '+rule[3]+' Related measure — '+concept+'.'+(primary?'':confirm?' Corroborating report: '+confirm.url+(domain(confirm.url,PRIMARY)?'. Official source matched.':'. Primary confirmation pending.'):' Publisher reporting; primary confirmation not established.')+' This is a rule-based watchpoint, not an issuer-specific forecast.';
- const s=[rule[0],rule[1]+' · '+dateTag(d)+' · '+label+' | event='+identity(rule,title,d)+tags,title,summary,impact,label+' · '+a.label+' · '+dateTag(d),a.url];return valid(s)&&withinRetention(s)?s:null;
-}
-async function writeStatus(env,status,updates=[]){
- const phaseKey='independent-research-'+status.phase+'.json';
-
- const other=await readJSON(env,'independent-research-'+(status.phase==='discovery'?'verification':'discovery')+'.json',null);
- const prev=await readJSON(env,'independent-research-status.json',null);
- const same=prev?.window?.end===status.window?.end&&prev.mode===status.mode;
- const hourly=same?{...prev.hourly}:{published:0,processed:0,batches:0,rejections:{}};
- if(status.phase==='verification'){hourly.published=(hourly.published||0)+status.newStories;hourly.processed=(hourly.processed||0)+(status.verifiedDocuments||0);hourly.batches=(hourly.batches||0)+1;hourly.rejections={...(hourly.rejections||{})};for(const [k,v] of Object.entries(status.rejections))hourly.rejections[k]=(hourly.rejections[k]||0)+v;}
- if(status.phase==='verification'){
-  hourly.attempts=(hourly.attempts||0)+status.attemptedURLs.length;
-  hourly.urls=[...new Set([...(hourly.urls||[]),...status.attemptedURLs])];
-  hourly.distinctURLs=hourly.urls.length;
- }
- hourly.accepted=[...(hourly.accepted||[]),...(status.newStories?status.accepted:[])]
- hourly.matchedPages=(hourly.matchedPages||0)+(status.matchedPages||0)
- hourly.feedOnly=(hourly.feedOnly||0)+(status.feedOnly||0)
- hourly.remaining=status.deferredCandidates
- hourly.rejected=Object.values(hourly.rejections).reduce((a,b)=>a+b,0)
- const previousDiscovery=status.phase==='discovery'&&same?await readJSON(env,phaseKey,null):null;
- const discoveryStatus=previousDiscovery?.window?.end===status.window?.end?{...status,sources:[...previousDiscovery.sources,...status.sources],errors:[...previousDiscovery.errors,...status.errors],primaryCandidates:previousDiscovery.primaryCandidates+status.primaryCandidates,secondaryLeads:previousDiscovery.secondaryLeads+status.secondaryLeads,tavilyReserved:(previousDiscovery.tavilyReserved||0)+status.tavilyReserved,tavilyNote:status.tavilyReserved?status.tavilyNote:previousDiscovery.tavilyNote||status.tavilyNote,market:{...previousDiscovery.market,...status.market}}:status;
- const combined={...status,hourly,discovery:status.phase==='discovery'?discoveryStatus:(other?.window?.end===status.window?.end?other:null),verification:status.phase==='verification'?status:(other?.window?.end===status.window?.end?other:null)};
- const entries=[...updates,[phaseKey,JSON.stringify(status.phase==='discovery'?discoveryStatus:status)],['independent-research-status.json',JSON.stringify(combined)]]
- if(env.BUCKET.putMany)await env.BUCKET.putMany(entries)
- else for(const [k,v] of entries)await env.BUCKET.put(k,v)
- return combined;
-}
-function queueStamp(a,now){return {...a,queuedAt:Number.isFinite(a.queuedAt)&&a.queuedAt>0?a.queuedAt:now};}
-
-async function runBatch(env,ctx,now,discovery,plan={}){
- let status={at:new Date(now).toISOString(),state:'checking',mode:'V9.5 CPU-bounded Trust-tier source-only (no AI)',phase:discovery?'discovery':'verification',newStories:0,sources:[],errors:[],rejections:{},primaryCandidates:0,secondaryLeads:0,secondaryAccepted:0};
- status.rejectionDetails=[];status.attemptedURLs=[];status.accepted=[];
- const examined=await readJSON(env,'auto-v94-examined.json',{}),decisions={}
- const signature=a=>{
-  const content=JSON.stringify([a.title,a.time,a.feedTimes,a.feedDays,a.feedDescription,a.searchTime])
-  let value=2166136261
-  for(let i=0;i<content.length;i++)value=Math.imul(value^content.charCodeAt(i),16777619)
-  return content.length+'-'+(value>>>0).toString(36)
- }
- const reject=(reason,a={},detail='')=>{
- if(a.url&&!discovery&&/No usable publication date|Official date outside|Stale or future|headline not classified|Non-HTML|Source headline mismatch/.test(reason)){
-  const duration=/outside|Stale/.test(reason)?24:3
-  decisions[a.originalURL||a.url]={until:now+duration*HOUR,reason}
- }
- status.rejections[reason]=(status.rejections[reason]||0)+1;if(reason!=='Individual recovery notice'&&status.rejectionDetails.length<60 && reason!=='Outside hourly window' && reason!=='Repeated discovery this cycle')status.rejectionDetails.push({reason,title:clean(a.title).slice(0,240),url:url(a.url),source:a.label||'',detail:String(detail).slice(0,180)});return null};
- if(env.AUTO_PUBLISH!=='true')return writeStatus(env,{...status,state:'Setup required: enable AUTO_PUBLISH'});
- try{
- const hour=Math.floor(now/HOUR), end=hour*HOUR;
- const start=end-2*HOUR;
- const budget={remaining:Math.max(3,Math.min(12,Number(env.AUTO_FETCH_BUDGET)||12))};
- const health=await readJSON(env,'auto-v81-source-health.json',{});
- const nextHealth={...health};
- status.window={start:new Date(start).toISOString(),end:new Date(end).toISOString()};
- let old=discovery?[]:[...((await read(env))?.stories||[]),...((await archiveRead(env)).stories||[]),...await readJSON(env,'expired-event-index-v1.json',[])];
- const feedStats={}
- let jobs=(discovery?plan.feeds||[]:[]).filter(([label])=>{if(Number(health[label]?.retryAt)>now){status.errors.push(label+' temporarily backed off');return false;}return true;}).map(([label,u])=>({label,work:async()=>{let {response,url:feedURL}=await fetchSafe(u,budget),body=await limitedText(response);if(!/<(?:rss|rdf:RDF|feed)\b/i.test(body))throw Error('not RSS');return feedItems(body,label,now,feedStats[label]={}).map(a=>({...a,feed:family(domain(feedURL,[...PRIMARY,...NEWS]))===family(domain(a.url,[...PRIMARY,...NEWS]))&&family(domain(u,[...PRIMARY,...NEWS]))===family(domain(feedURL,[...PRIMARY,...NEWS]))}))}}));
- status.tavilyReserved=0;
- if(!discovery)status.tavilyNote='Not scheduled in verification phase';
- else if(!plan.search)status.tavilyNote='Search scheduled separately';
- else if(!env.TAVILY_API_KEY)status.tavilyNote='API key missing';
- else if(!await claimSearchHour(env,hour))status.tavilyNote='Hourly search already claimed';
- else if(!await reserveSearch(env,now))status.tavilyNote='Internal monthly cap reached or disabled';
- else {const primary=hour%4===0;status.tavilyReserved=1;status.tavilyNote='Request reserved';budget.remaining--;jobs.push({label:primary?'Tavily Primary':'Tavily Secondary',work:()=>search(env,now,primary,health)});}
- let results=[],found=[];for(let i=0;i<jobs.length;i+=4)results.push(...await Promise.allSettled(jobs.slice(i,i+4).map(j=>j.work())));
- for(let i=0;i<results.length;i++){let r=results[i],name=jobs[i].label;if(r.status==='fulfilled'){status.sources.push({name,...feedStats[name],count:r.value.length,needsPageTime:r.value.filter(x=>x.feed&&!Number.isFinite(x.time)).length});found.push(...r.value);if(name.startsWith('Tavily'))status.tavilyNote='Search succeeded: '+r.value.length+' usable leads';delete nextHealth[name];}else {status.errors.push(name+' unavailable '+String(r.reason?.message||'').slice(0,60));if(name.startsWith('Tavily')){const msg=String(r.reason?.message||'');status.tavilyNote=/^Tavily HTTP \d{3}$/.test(msg)?msg:'Tavily request or response failed';}if(!name.startsWith('Tavily')){const failures=(health[name]?.failures||0)+1;nextHealth[name]={failures,retryAt:now+Math.min(4,2**Math.min(2,failures-1))*HOUR};}}}
- if(discovery&&plan.market&&env.AUTO_MARKET!=='false'){
-  try{status.market=await collectMarket(env,now,budget,found,plan.market)}
-  catch{status.errors.push('Market refresh failed independently')}
- }
- const pending=await readJSON(env,'auto-v5-pending.json',[]);
- status.queueInput=Array.isArray(pending)?pending.length:0;
- const queue=Array.isArray(pending)?pending:[];
- const batchSize=Math.max(1,Math.min(4,Number(env.AUTO_BATCH_SIZE)||2));
- const selected=discovery?[]:queue.slice(0,batchSize);
- const untouched=discovery?queue:queue.slice(batchSize);
- for(const a of selected){
-   if(!a||typeof a!=='object'||typeof a.title!=='string'||typeof a.url!=='string'){reject('Invalid queue entry');continue;}
-   if(!Number.isFinite(a.queuedAt)||a.queuedAt<=0||a.queuedAt>now){reject('Invalid queue timestamp',a);continue;}
-   if(now-a.queuedAt>=RECOVERY||(Number.isFinite(a.time)&&now-a.time>=RECOVERY)){reject('Queue recovery expired',a);continue;}
-   found.push({...a,carried:true});
- }
- found.sort((a,b)=>Number(!!b.carried)-Number(!!a.carried)||Number(!!b.feed)-Number(!!a.feed));
- const priorEvidence=(discovery?[]:await readJSON(env,'auto-v9-evidence.json',[])).filter(x=>recent(x.time,now)&&x.pageMatched);
- const held=new Map(priorEvidence.filter(x=>x.waiting).map(x=>[x.url,x]));
- const used=new Set();
- status.uniqueCandidates=0;
- const eligible=found.filter(a=>{
-   const host=domain(a.url,[...PRIMARY,...NEWS]);
-   if(!host||!url(a.url))return reject('Source not allowed',a);
-   if(a.feed&&indianAuthority(host)&&a.feedDays?.length===1&&!a.feedConflict&&!Number.isFinite(a.time)&&a.feedDays[0]<ist(now))return reject('Historical official feed date',a,a.feedDays[0]);
-   if(host==='sebi.gov.in'&&/\/enforcement\/recovery-proceedings\//i.test(a.url)&&/\bPAN\b|[a-z]{5}\d{4}[a-z]/i.test(a.title+' '+a.url))return reject('Individual recovery notice',a);
-   if(/corporate filings|ratingdetails|stock tips|analyst calls|set to report|how to play/i.test(a.title))return reject('Directory, preview, opinion or routine data',a);
-   if(held.has(a.url)&&[held.get(a.url).title,held.get(a.url).originalTitle].includes(a.title)&&(!a.feedDescription||held.get(a.url).feedDescription===a.feedDescription.slice(0,500)))return reject('Awaiting independent evidence',a);
-   if(a.feed&&Number.isFinite(a.time)&&!a.carried&&!eligibleTime(a,start,end))return reject('Outside hourly window',a);
-   const candidateDay=Number.isFinite(a.time)?dateTag(ist(a.time)):null;
-   if(!discovery&&old.some(s=>candidateDay?sameEvent(s,a.title,a.url,candidateDay):url(s[6])===a.url&&norm(s[2])===norm(a.title)))return reject('Previously published',a);
-   const cache=examined[a.url]
-   if(!a.carried&&cache?.until>now&&cache.signature===signature(a)){
-    status.cacheHits=(status.cacheHits||0)+1
-    return false
-   }
-   if(used.has(a.url))return reject('Repeated discovery this cycle',a);
-   if(a.feed&&Number.isFinite(a.time)&&!a.carried&&!eligibleTime(a,start,end))return reject('Outside hourly window',a);
-   // Unclassified feed headlines may qualify after article inspection.
-   status.uniqueCandidates++;
-   used.add(a.url);if(!Number.isFinite(a.windowStart)||!Number.isFinite(a.windowEnd)){a.windowStart=start;a.windowEnd=end;}return true;
- }).map(a=>queueStamp(a,now));
- const ranked=eligible.map(a=>[a,priority(a,now)]).sort((a,b)=>b[1]-a[1]).map(x=>x[0]);
- eligible.splice(0,eligible.length,...ranked);
- // No publisher quotas. Each outbound redirect also consumes the shared budget.
- const candidates=discovery?[]:eligible;
- status.primaryCandidates=eligible.filter(a=>domain(a.url,PRIMARY)).length;
- const queuedURLs=new Set(untouched.map(a=>a.url));
- const deferred=discovery?[...untouched,...eligible.filter(a=>!queuedURLs.has(a.url))]:untouched;
- // Save work before verification so a terminated invocation can recover it.
- // Queue and discovery cursor commit together in finish().
- status.secondaryLeads=found.filter(a=>domain(a.url,NEWS)).length;
- const items=[],retry=[];
- // Limit simultaneous outbound requests.
- const deadline=Date.now()+90000;
- for(let i=0;i<candidates.length;i+=4){
- if(budget.remaining<1||Date.now()>deadline){deferred.push(...candidates.slice(i).map(a=>({...a,queuedAt:a.queuedAt||now})));break;}
- const verified=await Promise.allSettled(candidates.slice(i,i+4).map(async a=>{
-   status.attemptedURLs.push(a.url);
-   const host0=domain(a.url,[...PRIMARY,...NEWS]);
-   const feedFallback=()=>{
-    if(!a.feed||a.feedConflict||highRisk(a))return null
-    const day=indianAuthority(host0)&&a.feedDays?.length===1?a.feedDays[0]:null
-    if(a.feedDays?.length>1||day&&Number.isFinite(a.time)&&ist(a.time)!==day)return null
-    const source=day&&!Number.isFinite(a.time)?{...a,dateOnly:true,releaseDay:day,time:null}:a
-    if(!current(source,now)||!eligibleTime(source,a.windowStart,a.windowEnd))return null
-    return {...source,description:a.feedDescription,author:a.feedAuthor,feedOnly:true,label:host0,
-      timestampEvidence:dated(source)?[{kind:'official feed date',day}]:a.feedTimes?.length?a.feedTimes:[{kind:'publisher RSS',time:a.time}]}
-   };
-   if(Number(nextHealth['host:'+host0]?.retryAt)>now){const fallback=feedFallback();if(fallback)return fallback;throw Error('Publisher backoff');}
-   let fetched;try{fetched=await fetchSafe(a.url,budget);}catch(e){if(/^HTTP (401|403|429)$/.test(e.message)){nextHealth['host:'+host0]={retryAt:now+2*HOUR};const fallback=feedFallback();if(fallback)return fallback;}throw e;}
-   const {response,url:finalURL}=fetched,host=domain(finalURL,[...PRIMARY,...NEWS]);
-   if(family(host)!==family(host0)){await response.body?.cancel();return reject('Publisher changed on redirect',a);}
-   if(!/html/i.test(response.headers.get('content-type')||'')){await response.body?.cancel();
-    if((/pdf/i.test(response.headers.get('content-type')||'')||a.xml===a.url&&/xml/i.test(response.headers.get('content-type')||''))&&domain(a.url,PRIMARY)&&a.feed&&feedFallback())return feedFallback();
-    return reject('Non-HTML document requires verification',a);}
-   const html=await limitedText(response),info=articleInfo(html,host);
-   if(a.feed&&indianAuthority(host)&&/^(?:reserve bank of india|rbi|sebi|securities and exchange board of india|press releases?|notifications?|circulars?|orders?)(?: *(?:[|–-]|:) *(?:reserve bank of india|rbi|sebi|press releases?|notifications?|circulars?|orders?))*$/i.test(info.title))info.title=''
-   const rss=a.feed?(a.feedTimes?.length?a.feedTimes:Number.isFinite(a.time)?[{kind:'publisher RSS',time:a.time}]:[]):[];
-   info.timestampEvidence.push(...rss);
-   // A delayed feed must never make an older page appear new.
-   if(!info.dateConflict&&Number.isFinite(info.time)){
-    if(rss.some(x=>x.time<info.time-300000))info.dateConflict=true;
-   }else if(a.feed&&!a.feedConflict&&Number.isFinite(a.time))info.time=a.time;
-   if(indianAuthority(host)){
-    const days=[...new Set([...info.days,...(a.feed?a.feedDays||[]:[])])]
-    if(days.length>1||days.length&&Number.isFinite(info.time)&&days[0]!==ist(info.time))info.dateConflict=true
-    if(days.length===1&&!Number.isFinite(info.time)&&!info.dateConflict&&!a.feedConflict){
-     info.dateOnly=true;info.releaseDay=days[0];info.time=null
-     info.timestampEvidence.push({kind:'official calendar date',day:days[0]})
-     if(days[0]!==ist(now))return reject('Official date outside current IST day',a,days[0])
-     if(!info.title&&a.feed){info.title=a.title;info.feedOnly=true}
-    }
-   }
-   if(info.dateConflict||a.feedConflict&&a.feed){
-    if(!a.timeRetry)retry.push({...a,timeRetry:true});
-    return reject('Conflicting publication timestamps',a,JSON.stringify(info.timestampEvidence));
-   }
-   if(!current({...info,url:finalURL},now))return reject(Number.isFinite(info.time)?'Stale or future publication date':'No usable publication date',a,Number.isFinite(info.time)?new Date(info.time).toISOString():'No consistent original publication metadata');
-   if(!eligibleTime({...a,...info},a.windowStart,a.windowEnd))return reject('Outside hourly window',a,'Original source time: '+(info.releaseDay||new Date(info.time).toISOString()));
-   if(!info.title&&a.feed&&indianAuthority(host)&&Number.isFinite(info.time)&&!a.feedConflict){
-    info.title=a.title;info.feedOnly=true
-   }
-   if(!info.title&&a.feed&&Number.isFinite(a.time)){
-    const fallback=feedFallback();
-    if(!fallback||highRisk({...a,...info,originalTitle:a.title}))return reject('No usable publisher headline',a);
-    return {...fallback,time:info.time,timestampEvidence:info.timestampEvidence};
-   }
-   if(!info.title||!info.feedOnly&&overlap(a.title,info.title)<.45)return reject('Source headline mismatch',a);
-   const wire=[...html.matchAll(/<meta\b[^>]*>/gi)].some(m=>{const x=attributes(m[0]);return /author|byline/i.test(x.name||x.property||'')&&/\b(reuters|associated press|pti|afp|bloomberg|press trust of india)\b/i.test(x.content||'')});
-   return {...a,...info,originalTitle:a.title,pageMatched:!info.feedOnly,author:info.author||a.feedAuthor||'',url:finalURL,label:host,wire};
- }));
- for(const [j,r] of verified.entries()){if(r.status==='rejected'){const msg=String(r.reason?.message||'');if(msg==='Resource budget exhausted'){status.attemptedURLs.splice(status.attemptedURLs.lastIndexOf(candidates[i+j].url),1);deferred.push({...candidates[i+j],queuedAt:candidates[i+j].queuedAt||now});continue;}if((candidates[i+j].attempts||0)<2&&!/^(HTTP (401|403|404|410|429)|Publisher backoff)$/.test(msg))retry.push({...candidates[i+j],queuedAt:candidates[i+j].queuedAt||now,attempts:(candidates[i+j].attempts||0)+1});reject('Source fetch failed',candidates[i+j],/^HTTP \d{3}$/.test(msg)?msg:msg==='Publisher backoff'?msg:(r.reason?.name||'Fetch error'));}else if(r.value)items.push(r.value);}
- }
- if(JSON.stringify(nextHealth)!==JSON.stringify(health))await env.BUCKET.put('auto-v81-source-health.json',JSON.stringify(nextHealth));
- const remaining=[...retry,...deferred];status.deferredCandidates=remaining.length;status.fetchBudgetRemaining=budget.remaining;status.verifiedDocuments=items.length; // Legacy field counts eligible source records, not corroborated claims.
- status.matchedPages=items.filter(x=>x.pageMatched).length;
- status.feedOnly=items.filter(x=>x.feedOnly).length;
- const safe=[];
- const finish=async result=>{
-  const updates=[]
-  for(const a of candidates)if(decisions[a.url])examined[a.url]={...decisions[a.url],signature:signature(a)}
-  if(Object.keys(decisions).length)updates.push(['auto-v94-examined.json',JSON.stringify(Object.fromEntries(Object.entries(examined).filter(([,x])=>x.until>now).sort((a,b)=>b[1].until-a[1].until).slice(0,2000)))])
-  if(!discovery)updates.push(['auto-v5-pending.json',JSON.stringify(remaining.map(a=>queueStamp(a,now)))])
-  else {updates.push(['auto-v5-pending.json',JSON.stringify(remaining.map(a=>queueStamp(a,now)))],['auto-v95-discovery.json',JSON.stringify({end,next:plan.next})]);if(plan.done)updates.push(['auto-v8-checkpoint.json',JSON.stringify({end})]);}
-  return writeStatus(env,{...result,deferredCandidates:remaining.length},updates)
- };
- for(const a of items.filter(x=>domain(x.url,PRIMARY))){
-   if(highRisk(a)){reject('High-risk primary claim requires independent review',a);continue;}
-
-   if(!classifyCandidate(a,domain(a.url,PRIMARY))){reject('Primary headline not classified',a);continue;}
-   if(editorialScore(a,now)<75){reject('Editorial score below threshold',a);continue;}
-   const s=story(a,now);if(!s){reject('Primary story validation failed',a);continue;}
-   if(duplicate(s,[...old,...safe])){reject('Duplicate event',a);continue;}safe.push(s);
- }
- const secondaries=items.filter(x=>domain(x.url,NEWS)).sort((a,b)=>Number(!!highRisk(a))-Number(!!highRisk(b)));
- const pool=new Map(priorEvidence.map(x=>[x.url,x]));
- for(const a of secondaries)if(a.pageMatched)pool.set(a.url,a);
- const evidencePool=[...pool.values(),...items.filter(x=>domain(x.url,PRIMARY)&&Number.isFinite(x.time)&&x.pageMatched&&!highRisk(x))];
- // Revisit held claims only when a different publisher supplies new evidence.
- for(const a of [...secondaries,...[...held.values()].filter(x=>!secondaries.some(y=>y.url===x.url)&&items.some(y=>corroborates(x,y)))]){
-   if(!classifyCandidate(a,domain(a.url,NEWS))){reject('Secondary headline not classified',a);continue;}
-   const candidateDay=Number.isFinite(a.time)?dateTag(ist(a.time)):a.releaseDay?dateTag(a.releaseDay):null;
-   if([...old,...safe].some(s=>sameEvent(s,a.title,a.url,candidateDay))){a.waiting=false;reject('Duplicate event',a);continue;}
-   const disputed=highRisk(a)||a.waiting;
-   const confirm=disputed?evidencePool.find(b=>!b.waiting&&corroborates(a,b)):null;
-   if(disputed&&!confirm){a.waiting=true;reject('Tier 3 requires independent corroboration',a);continue;}
-   a.waiting=false;
-   if(confirm&&[...old,...safe].some(s=>url(s[6])===confirm.url)){reject('Duplicate corroborated event',a);continue;}
-   if(editorialScore(a,now)<75){reject('Editorial score below threshold',a);continue;}
-   const s=story(a,now,confirm);if(!s){reject('Secondary story validation failed',a);continue;}
-   if(duplicate(s,[...old,...safe])){reject('Duplicate event',a);continue;}safe.push(s);
- }
- if(!discovery){
-  const cache=evidencePool.filter(x=>x.waiting||independentText(x)&&(x.author||domain(x.url,PRIMARY))&&!agency(x)).map(({body,searchDescription,...x})=>({...x,description:(x.description||body||'').slice(0,700),feedDescription:x.feedDescription?.slice(0,500),risk:highRisk({...x,body})}));
-  await env.BUCKET.put('auto-v9-evidence.json',JSON.stringify(cache));
-  status.awaitingCorroboration=cache.filter(x=>x.waiting).length;
- }
- status.secondaryAccepted=safe.filter(s=>/^(Trusted publisher reporting|Corroborated reporting)/.test(s[5])).length;
- if(discovery){status.discoveryProgress={completed:plan.next,total:plan.total};return await finish({...status,state:remaining.length?'Discovery complete; awaiting verification':status.errors.length?'No new candidates, some sources unavailable':'No new candidates this hour'});}
- if(!safe.length){return await finish({...status,state:status.rejections['Source fetch failed']&&!items.length?'All attempted sources unavailable':status.errors.length?'No verified new material events; some sources unavailable':'No verified new material events'});}
- let latest=(await read(env))?.stories||[],history=(await archiveRead(env)).stories||[],gone=await readJSON(env,'expired-event-index-v1.json',[]);
- let fresh=safe.filter(s=>!duplicate(s,[...latest,...history,...gone]));
- status.finalDuplicates=safe.length-fresh.length;
- if(!fresh.length){return await finish({...status,state:'No new events after final duplicate check'});}
- if(fresh.length>100){const overflow=new Set(fresh.slice(100).map(s=>s[6]));remaining.push(...items.filter(a=>overflow.has(a.url)).map(a=>({...a,queuedAt:a.queuedAt||now,carried:true})));fresh=fresh.slice(0,100);status.deferredCandidates=remaining.length;}
- status.accepted=fresh.map(s=>{const a=items.find(x=>x.url===s[6])||held.get(s[6]);return {url:s[6],basis:a?.feedOnly?'feed':'page',time:a?.time,releaseDay:a?.releaseDay,firstSeen:a?.queuedAt,checkedAt:now,ledgerAt:null,timestamps:a?.timestampEvidence?.slice(0,6)};});
- let p=await publish(env,fresh,ctx,true);
- let check=(await read(env))?.stories||[],archive=(await archiveRead(env)).stories||[];
- if(!fresh.every(s=>check.some(o=>equivalent(o,s))&&archive.some(o=>equivalent(o,s))))throw Error('Persisted edition/archive verification failed');
- for(const a of status.accepted)a.ledgerAt=p.updatedAt;
- return await finish({...status,state:'Published and read back',newStories:p.newEvents??fresh.length,telegram:p.telegram});
- }catch(e){console.error('Source-only research pipeline failed:',e?.name||'Error');return writeStatus(env,{...status,newStories:0,accepted:[],deferredCandidates:(await readJSON(env,'auto-v5-pending.json',[])).length,state:'Research failed; no success claimed',errors:[...status.errors,'Storage/publication or readback failed; inspect private Worker logs']});}
-}
-
-export function discoveryPlans(env){
- const feeds=[...FEEDS,...NEWS_FEEDS], plans=[];
- for(let i=0;i<feeds.length;i+=6)plans.push({feeds:feeds.slice(i,i+6)});
- plans.push({search:true});
- if(env.AUTO_MARKET!=='false')plans.push({market:['indices','flows']},{market:['equities','filings']});
- return plans;
-}
-// Schedule every five minutes. Atomic lease serializes discovery and verification.
-export async function runAuto(env,ctx,now=Date.now()){
- if(env.AUTO_PUBLISH!=='true')return {state:'Setup required: enable AUTO_PUBLISH'};
- const lease=String(Date.now()+240000), key='auto-v9-lease';
- const lock=await env.DB.prepare('INSERT INTO ledger_documents(key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value WHERE CAST(ledger_documents.value AS INTEGER) < ?').bind(key,lease,Date.now()).run();
- if(!lock.meta?.changes)return {state:'Research already running'};
- try{
- const end=Math.floor(now/HOUR)*HOUR;
- const checkpoint=await readJSON(env,'auto-v8-checkpoint.json',null);
- const discovery=Number(checkpoint?.end)!==end;
- if(discovery){
-  const state=await readJSON(env,'auto-v95-discovery.json',null);
-  const plans=discoveryPlans(env);
-  const i=state?.end===end?state.next:0;
-  if(i<plans.length)return await runBatch(env,ctx,now,true,{...plans[i],next:i+1,total:plans.length,done:i+1===plans.length});
- }
-
- const pending=await readJSON(env,'auto-v5-pending.json',[]);
- if(!pending.length)return {state:'No pending verification',newStories:0};
- return await runBatch(env,ctx,now,false);
- }finally{await env.DB.prepare('DELETE FROM ledger_documents WHERE key=? AND value=?').bind(key,lease).run();}
-}
-
 async function claimSearchHour(env,hour){const r=await env.DB.prepare("INSERT INTO ledger_documents(key,value) VALUES ('auto-v9-search-hour',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value WHERE CAST(ledger_documents.value AS INTEGER)<CAST(excluded.value AS INTEGER)").bind(String(hour)).run();return !!r.meta?.changes;}
+
+// Direct publication requires provenance from the publisher. Search metadata
+// and cross-publisher links are leads only, never first-party evidence.
+const STATUS='v10-status.json', STATE='v10-state.json', WINDOW=2*HOUR
+const iso=t=>new Date(t).toISOString()
+const feedOrigins=new Map(feeds.map(([k,u])=>[k,publisher(u)]))
+const keyOf=a=>a.listing?a.url+'#'+norm(a.title):a.url
+const fingerprint=a=>JSON.stringify([a.label,a.feed,a.title,a.time,a.feedDays,a.feedDescription,a.feedConflict])
+const newsKey=(title,day)=>day+'|'+norm(title.replace(/\s+(?:-|\|)\s+(?:The Economic Times|Reuters|WSJ|Mint|Stock Market News|Company Business News)$/i,''))
+const reason=e=>/^(HTTP \d+|Tavily HTTP \d+|Response too large|Invalid search payload|Resource budget exhausted|Stale RSS|Invalid RSS|too many redirects|redirect missing target|Publisher mismatch|disallowed source|redirect limit|Unexpected document type|No page title|Unrelated page|Malformed XML)$/.test(e?.message)?e.message:e?.name==='TimeoutError'?'Timeout':e?.name==='SyntaxError'?'Malformed response':'Request failed'
+const bump=(o,k,n=1)=>o[k]=(o[k]||0)+n
+function sourceTier(a){
+ if(!host(a.url)||(!a.feed&&!(a.label?.startsWith('NSE ')&&publisher(a.url)==='nseindia.com')))return 3
+ if(a.label==='NSE filing'&&publisher(a.url)==='nseindia.com')return 1
+ if(feedOrigins.get(a.label)!==publisher(a.url))return 3
+ return domain(a.url,PRIMARY)?1:2
+}
+function displayRule(a){
+ return classifyCandidate(a,host(a.url))||[exchange(host(a.url))?'Companies':a.tier===1?'Economy':'Research',
+ exchange(host(a.url))?'Exchange filing':'Source update',null,'Review the linked source for scope, effective dates and financial details.']
+}
+function makeStory(a,now,confirm){
+ const rule=displayRule(a), d=a.releaseDay||ist(a.time)
+ const basis=a.listing?'NSE RSS item · exchange listing only':a.pageMatched?'Publisher page':a.label==='NSE filing'?'Exchange metadata':'Publisher feed'
+ const label=['','Primary source','Trusted publisher reporting','Corroborated reporting'][a.tier]
+ const time=a.releaseDay?d+' (time undisclosed)':iso(a.time)
+ const title=a.title.slice(0,900)
+ const tag=identity(rule,title,d)
+ const rank=a.tier===1?95:a.tier===2?85:75
+ const detail=clean(a.description||a.feedDescription).split(/(?<=[.!?])\s/)[0]
+ const summary=detail&&detail!==title&&detail.split(/\s+/).length<=20&&detail.length<=250?' · '+detail:''
+ const fields=[rule[1]+' · '+dateTag(d)+' · '+label,'event='+tag,'tier='+a.tier,'rank='+rank,'discovered='+a.queuedAt,'checked='+now,a.releaseDay?'dayOnly='+d:'published='+a.time]
+ if(a.company)fields.push('company='+clean(a.company).replace(/[|=]/g,' ').slice(0,80))
+ const impact=rule[3]+(confirm?' Independent report '+confirm.url:'')
+ return [rule[0],fields.join(' | '),title,'Summary: '+basis+' · '+time+summary,'Market impact: '+impact,label+' · '+host(a.url)+' · '+dateTag(d),a.url]
+}
+function assess(a,now){
+ if(a.feedConflict||a.dateConflict)return 'Conflicting dates'
+ if(a.releaseDay)return a.releaseDay===ist(now)?'ready':'Outside official day'
+ if(!Number.isFinite(a.time))return 'Missing date'
+ if(a.time>now)return 'Future timestamp'
+ return a.time>=now-WINDOW?'ready':'Outside rolling window'
+}
+async function inspect(a,budget,now){
+ const {response,url:finalURL}=await fetchSafe(a.url,budget)
+ if(!/html/i.test(response.headers.get('content-type')||'')){
+  await response.body?.cancel()
+  throw Error('Unexpected document type')
+ }
+ const info=articleInfo(await limitedText(response,1000000),host(finalURL))
+ if(!info.title&&a.tier===3)throw Error('No page title')
+ if(a.tier===3&&overlap(a.title,info.title)<.45)throw Error('Unrelated page')
+ const releaseDay=info.days.length===1&&!Number.isFinite(info.time)?info.days[0]:null
+ const conflict=info.dateConflict||info.days.length>1||info.days.some(d=>Number.isFinite(info.time)&&ist(info.time)!==d)
+ return {...a,...info,url:finalURL,title:a.tier===3?info.title:a.title,releaseDay,dateConflict:conflict,
+  timestampEvidence:[...info.timestampEvidence,...(a.feedTimes||[])],pageMatched:!!info.title,checkedAt:now}
+}
+async function fetchFeed([label,u],budget,now){
+ const {response,url:final}=await fetchSafe(u,budget)
+ const raw=await limitedText(response,1500000)
+ if(!/<(?:rss|rdf:RDF|feed)\b/i.test(raw)||!/<\/(?:rss|rdf:RDF|feed)>/i.test(raw))throw Error('Invalid RSS')
+ const built=pubTime(xml(raw,'lastBuildDate'))
+ if(domain(final,NEWS)&&built<now-7*24*HOUR)throw Error('Stale RSS')
+ const stats={name:label,http:response.status,at:iso(now),url:final,build:Number.isFinite(built)?iso(built):null}
+ const rows=feedItems(raw,label,now,stats)
+ if(!stats.rawItems&&/<(?:item|entry)\b/i.test(raw))throw Error('Malformed XML')
+ for(const a of rows)a.feed=publisher(final)===publisher(a.url)
+ return {rows,stats:{...stats,count:rows.length}}
+}
+async function tavily(env,now,status,budget){
+ const hour=Math.floor(now/HOUR),month=iso(now).slice(0,7)
+ const usage={hour,month,reserved:0,credits:null,at:iso(now)}
+ status.tavily=usage
+ if(!env.TAVILY_API_KEY){usage.state='Unconfigured';status.errors.push('Tavily unconfigured');return []}
+ if(!await claimSearchHour(env,hour)){
+  const prior=await readJSON(env,'v10-tavily/'+hour,null)
+  if(prior)status.tavily=prior
+  else {usage.state='Earlier reservation unconfirmed';status.errors.push(usage.state)}
+  return []
+ }
+ const save=()=>env.BUCKET.put('v10-tavily/'+hour,JSON.stringify(usage))
+ try{
+  budget.remaining--
+  const res=await fetch('https://api.tavily.com/usage',{headers:{Authorization:'Bearer '+env.TAVILY_API_KEY},redirect:'error',signal:AbortSignal.timeout(8000)})
+  if(!res.ok){await res.body?.cancel();throw Error('Tavily HTTP '+res.status)}
+  const {account,key}=JSON.parse(await limitedText(res,32000))
+  usage.accountUsed=account?.plan_usage
+  usage.accountLimit=account?.plan_limit
+  usage.keyUsed=key?.usage
+  const ceiling=Math.min(1000,usage.accountLimit)
+  if(!Number.isFinite(usage.accountUsed)||!Number.isFinite(usage.keyUsed)||!Number.isFinite(ceiling)||usage.accountUsed>=ceiling-10||
+     Number.isFinite(key?.limit)&&key.limit>0&&key.usage>=key.limit){usage.state='Usage guard';status.errors.push('Tavily usage guard');return []}
+  if(!await reserveSearch(env,now)){usage.state='Local cap';status.errors.push('Tavily local cap');return []}
+  usage.reserved=1;usage.state='Reserved';await save()
+  budget.remaining--
+  const items=await search(env,now,hour%4===0,{},usage)
+  usage.results=items.length;usage.state=usage.credits===1?'Reported':'Check provider usage'
+  if(usage.credits!==1)status.errors.push(usage.state)
+  return items
+ }catch(e){usage.state=reason(e);status.errors.push('Tavily '+usage.state);return []}
+ finally{await save()}
+}
+const failure=(h,msg,now)=>{
+ const failures=(h?.failures||0)+1
+ return {failures,last:msg,at:iso(now),retryAt:now+Math.min(4*HOUR,300000*2**Math.min(6,failures-1))}
+}
+function queueItem(a,now){
+ const tier=sourceTier(a)
+ if(a.v10Ready&&a.checkedAt&&a.pageMatched&&tier===a.tier&&(tier!==3||a.confirm&&a.confirm.time>=now-WINDOW&&corroborates(a,a.confirm)))return a
+ const timed=tier<3&&Number.isFinite(a.time)
+ return {...a,url:url(a.url),tier,queuedAt:a.queuedAt||now,time:timed?a.time:null,
+  releaseDay:tier<3&&!timed&&a.feedDays?.length===1?a.feedDays[0]:null,
+  timestampEvidence:tier===3?[]:a.feedTimes||[]}
+}
+const isPrivate=a=>/\b[A-Z]{5}\d{4}[A-Z]\b/i.test([a.title,a.url,a.feedDescription,a.description].join(' ').replace(/_/g,' '))
+function mergeQueue(old,incoming,now,status,cache){
+ const map=new Map()
+ for(const a of [...old,...incoming]){
+  if(typeof a?.title!=='string'||!clean(a.title)||!url(a.url)||isPrivate(a)){bump(status.rejections,'Invalid or sensitive record');continue}
+  const item=queueItem(a,now)
+  if(item.tier===3&&item.feedConflict)item.feedConflict=false
+  if(item.queuedAt<=now-RECOVERY){bump(status.rejections,'Expired queue item');continue}
+  const k=keyOf(item),existing=map.get(k)
+  if(cache[k]?.until>now&&cache[k].signature===fingerprint(item)){status.cached++;continue}
+  if(existing){
+   status.merged++
+   if(existing.v10Ready||existing.tier<item.tier||existing.tier===item.tier&&((existing.time||0)>(item.time||0)||fingerprint(existing)===fingerprint(item)))continue
+   item.queuedAt=existing.queuedAt
+  }
+  map.set(k,item)
+ }
+ return [...map.values()].sort((a,b)=>(b.time||b.searchTime||0)-(a.time||a.searchTime||0)||a.queuedAt-b.queuedAt)
+}
+export async function runAuto(env,ctx,now=Date.now()){
+ if(env.AUTO_PUBLISH!=='true')return {state:'Automatic publishing disabled',disabled:true}
+ const lock='auto-v9-lease',expires=String(Date.now()+240000)
+ const acquired=await env.DB.prepare('INSERT INTO ledger_documents(key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value WHERE CAST(ledger_documents.value AS INTEGER) < ?').bind(lock,expires,Date.now()).run()
+ if(!acquired.meta?.changes)return {state:'Research already running',busy:true}
+ try{
+  return await cycle(env,ctx,now,expires)
+ }catch(e){
+  console.error('V10 cycle failed',e.name)
+  await env.BUCKET.put('v10-last-error.json',JSON.stringify({at:iso(now),state:'Run failed. Check storage and Worker logs.',type:e.name}))
+  throw e
+ }finally{
+  await env.DB.prepare('DELETE FROM ledger_documents WHERE key=? AND value=?').bind(lock,expires).run()
+ }
+}
+async function cycle(env,ctx,now,expires){
+ const slot=Math.floor(now/300000),hour=Math.floor(now/HOUR)
+ const prev=await readJSON(env,STATUS,null)
+ const state=await readJSON(env,STATE,null)
+ const pending=state?.pending??await readJSON(env,'auto-v5-pending.json',[])
+ if(!Array.isArray(pending))throw Error('Invalid queue')
+ const health=state?.health||{}
+ const cache=Object.fromEntries(Object.entries(state?.cache||{}).filter(([,v])=>v.until>now))
+ const budget={remaining:12}
+ const status={at:iso(now),hour,mode:'V10 source-only',phase:'continuous',window:{start:iso(now-WINDOW),end:iso(now)},
+  sources:[],errors:[],rejections:{},queueInput:pending.length,merged:0,cached:0,attempts:0,pageRequests:0,
+  newStories:0,accepted:[],market:prev?.market||{},tavily:prev?.tavily||null}
+ // Two feeds per tick. The cursor advances only with a successful commit.
+ const cursor=state?.cursor||0
+ const group=[feeds[cursor],feeds[(cursor+1)%feeds.length]].map(([name,u])=>[
+  name,name==='Financial Express'&&health[name]?.failures%2===1?'https://www.financialexpress.com/market/feed/':u])
+ const incoming=[]
+ const jobs=await Promise.allSettled(group.map(f=>health[f[0]]?.retryAt>now?null:fetchFeed(f,budget,now)))
+ for(const [i,r] of jobs.entries()){
+  const name=group[i][0]
+  if(r.status==='rejected'){
+   health[name]=failure(health[name],reason(r.reason),now)
+   status.errors.push(name+' '+health[name].last)
+  }else if(r.value){
+   delete health[name];status.sources.push(r.value.stats);incoming.push(...r.value.rows)
+  }else status.errors.push(name+' cooling down')
+ }
+ if(status.tavily?.hour!==hour&&budget.remaining>=2)incoming.push(...await tavily(env,now,status,budget))
+ // Rotate exchange observations independently, retaining the last good snapshot on failure.
+ if(env.AUTO_MARKET!=='false'&&slot%3===1&&budget.remaining>=2){
+  const kind=['indices','equities','flows','filings'][Math.floor(slot/3)%4]
+  const marketBudget={remaining:Math.min(4,budget.remaining-1)},before=marketBudget.remaining
+  const data=await collectMarket(env,now,marketBudget,incoming,[kind])
+  budget.remaining-=before-marketBudget.remaining
+  const result=data[kind]
+  const ok=typeof result==='number'?result>0:typeof result==='string'&&/^\d{4}-\d\d-\d\d/.test(result)
+  status.market[kind]={at:iso(now),result,ok,asOf:data.sessionDate||(['indices','flows'].includes(kind)&&ok?result:null),results:data.results,lastGood:ok?iso(now):status.market[kind]?.lastGood}
+  if(!ok||data.results?.failed||data.results==='Import failed')status.errors.push('Check exchange '+kind)
+ }
+ const all=mergeQueue(pending,incoming,now,status,cache)
+ const ready=[],next=[],pages=[],evidence=(state?.evidence||[]).filter(x=>x.time>=now-WINDOW)
+ const survivingEvidence=evidence.length
+ const remember=(a,n)=>{cache[keyOf(a)]={until:now+n,signature:fingerprint(a)}}
+ const reject=(a,why)=>{
+  bump(status.rejections,why)
+  status.rejectionDetails??=[]
+  if(status.rejectionDetails.length<25)status.rejectionDetails.push({reason:why,source:host(a.url),tier:a.tier,time:a.time,day:a.releaseDay,fields:a.timestampEvidence?.slice(0,4)})
+  if(why!=='Future timestamp'&&!(a.releaseDay>ist(now)))remember(a,why==='Outside official day'?12*HOUR:30*60000)
+ }
+ for(const a of all){
+  if(a.retryAt>now){next.push(a);continue}
+  const decision=assess(a,now)
+  if(decision==='Missing date'&&!a.listing){pages.push(a);continue}
+  status.attempts++
+  if(decision==='ready')ready.push(a)
+  else reject(a,decision)
+ }
+ // Distribute page requests across publishers before allowing a second slot.
+ const seen=new Set(),first=[],later=[]
+ for(const a of pages){
+  const k=publisher(a.url)
+  ;(seen.has(k)?later:first).push(a);seen.add(k)
+ }
+ const ordered=[...first,...later],limit=Math.min(5,budget.remaining)
+ next.push(...ordered.slice(limit))
+ await Promise.all(ordered.slice(0,limit).map(async a=>{
+  status.attempts++;status.pageRequests++
+  try{
+   const result=await inspect(a,budget,now)
+   const why=assess(result,now)
+   if(why!=='ready'||isPrivate(result)){reject(a,why==='ready'?'Sensitive record':why);return}
+   if(a.tier===3){
+    remember(a,WINDOW)
+    if(!result.pageMatched||!Number.isFinite(result.time)||!classifyCandidate(result,host(result.url))){reject(a,'Insufficient Tier 3 evidence');return}
+    const {body,searchDescription,...proof}=result
+    evidence.push({...proof,description:(proof.description||body||'').slice(0,700),risk:highRisk(result)})
+   }else ready.push(result)
+  }catch(e){
+   const msg=reason(e)
+   status.errors.push(host(a.url)+' '+msg)
+   if(msg==='Resource budget exhausted'){next.push(a);return}
+   if((a.attempts||0)<2&&/Timeout|Request failed|HTTP (429|5\d\d)/.test(msg)){
+    next.push({...a,attempts:(a.attempts||0)+1,retryAt:now+300000*2**(a.attempts||0)})
+   }else reject(a,msg)
+  }
+ }))
+ status.expiredEvidence=(state?.evidence||[]).length-survivingEvidence
+ const proof=[...new Map(evidence.map(a=>[a.url,a])).values()].sort((a,b)=>b.time-a.time)
+ const waiting=[],paired=new Set()
+ for(const a of proof){
+  if(paired.has(a.url))continue
+  const b=proof.find(x=>!paired.has(x.url)&&corroborates(a,x)&&corroborates(x,a))
+  if(b){paired.add(b.url);paired.add(a.url);ready.push({...a,confirm:b})}
+  else waiting.push(a)
+ }
+ status.awaitingCorroboration=waiting.length
+ status.tierCounts=[1,2,3].map(tier=>({tier,queued:all.filter(a=>a.tier===tier).length}))
+ status.rawItems=status.sources.reduce((n,r)=>n+r.rawItems,0)
+ status.outsideRecovery=status.sources.reduce((n,r)=>n+r.outsideRecovery,0)
+ ready.sort((a,b)=>(b.time||0)-(a.time||0)||a.tier-b.tier)
+ status.candidates=all.length
+ status.health=health
+ status.fetches=12-budget.remaining
+ status.coverage={total:feeds.length,lastChecked:{...prev?.coverage?.lastChecked}}
+ for(const s of status.sources)status.coverage.lastChecked[s.name]=s.at
+ status.coverage.recent=Object.values(status.coverage.lastChecked).filter(t=>Date.parse(t)>now-HOUR).length
+ const outcome=await atomic(env,async tx=>{
+  if(Date.now()>=Number(expires))throw Error('Expired lease')
+  const record=structuredClone(status),carry=next.slice(),committedCache={...cache}
+  const archive=await archiveRead(tx),edition=await read(tx)
+  const rows=[...archive.stories,...(edition?.stories||[]),...await readJSON(tx,'expired-event-index-v1.json',[])]
+  const published=new LedgerEvents(rows)
+  const titles=new Set(),events=new Set(),links=new Set()
+  for(const s of rows){
+   titles.add(newsKey(s[2],dateOf(s)))
+   events.add(meta(s).event)
+   links.add(s[6]+'|'+dateOf(s)+'|'+norm(s[2]))
+  }
+  const fresh=[],accepted=[]
+  for(const a of ready){
+   if(a.confirm&&rows.some(s=>s[6]===a.confirm.url||s[6]===a.url)){bump(record.rejections,'Duplicate');continue}
+   const mark=()=>{committedCache[keyOf(a)]={until:now+WINDOW,signature:fingerprint(a)}}
+   const day=a.releaseDay||ist(a.time)
+   const titleKey=newsKey(a.title.slice(0,900),dateTag(day).toLowerCase())
+   if(titles.has(titleKey)){mark();bump(record.rejections,'Duplicate');continue}
+   const s=makeStory(a,now,a.confirm)
+   if(!valid(s)){bump(record.rejections,'Invalid story format');continue}
+   const k=newsKey(s[2],dateOf(s)),event=meta(s).event,link=s[6]+'|'+dateOf(s)+'|'+norm(s[2])
+   if(published.find(s)||events.has(event)||titles.has(k)||links.has(link)||a.confirm&&fresh.some(x=>x[6]===a.confirm.url)){
+    mark();bump(record.rejections,'Duplicate');continue
+   }
+   if(fresh.length>=40){
+    delete committedCache[keyOf(a)]
+    const {body,...held}=a
+    carry.push({...held,v10Ready:true});continue
+   }
+   mark()
+   published.add(s);titles.add(k);events.add(event);links.add(link);fresh.push(s)
+   accepted.push({url:a.url,tier:a.tier,source:a.label,time:a.time,day:a.releaseDay,firstSeen:a.queuedAt,
+    checkedAt:now,timestamps:a.timestampEvidence?.slice(0,8),confirmation:a.confirm?.url})
+  }
+  const staged=fresh.length?await stageEdition({...tx,v10:true},fresh,true):{added:[],notifications:[]}
+  if(staged.added.length!==fresh.length)throw Error('Edition consistency failure')
+  record.accepted=accepted;record.newStories=fresh.length;record.deferredCandidates=carry.length
+  record.state=(record.errors.length||!['Reported','Already claimed'].includes(record.tavily?.state)||Object.keys(health).length||Object.values(record.market).some(x=>!x.ok)?'Degraded':'Checked')+' · '+fresh.length+' published · '+waiting.length+' awaiting corroboration'
+  const hourly=prev?.hour===hour?structuredClone(prev.hourly):{published:0,attempts:0,batches:0,rejections:{},pageRequests:0}
+  for(const [k,n] of Object.entries(record.rejections))bump(hourly.rejections,k,n)
+  hourly.batches++;hourly.published+=fresh.length;hourly.attempts+=record.attempts;hourly.pageRequests+=record.pageRequests
+  hourly.remaining=carry.length+waiting.length
+  hourly.rejected=Object.values(hourly.rejections).reduce((a,b)=>a+b,0)
+  record.hourly=hourly
+  await tx.BUCKET.put(STATE,JSON.stringify({pending:carry,health,cache:committedCache,evidence:waiting,cursor:(cursor+2)%feeds.length}))
+  await tx.BUCKET.put(STATUS,JSON.stringify(record))
+  if(accepted.length)await tx.BUCKET.put('v10-publications/'+now+'-'+crypto.randomUUID(),JSON.stringify(accepted))
+  return {record,staged}
+ })
+ if(outcome.record.newStories){
+  const stored=await read(env)
+  const ids=new Set(stored?.stories.map(s=>meta(s).event))
+  if(!outcome.staged.added.every(s=>ids.has(meta(s).event)))throw Error('Post-commit edition readback failed')
+ }
+ if(outcome.staged.notifications.length){
+  const task=sendPush(env,outcome.staged.notifications).then(result=>
+   env.BUCKET.put('v10-push.json',JSON.stringify({at:iso(now),...result}))
+  ).catch(async e=>{
+   console.error('Push delivery failure',e.name)
+   await env.BUCKET.put('v10-push.json',JSON.stringify({at:iso(now),error:e.name}))
+  })
+  if(ctx?.waitUntil)ctx.waitUntil(task);else await task
+ }
+ console.log(JSON.stringify({version:10,at:status.at,counts:outcome.record.hourly,fetches:status.fetches,errors:status.errors}))
+ return outcome.record
+}

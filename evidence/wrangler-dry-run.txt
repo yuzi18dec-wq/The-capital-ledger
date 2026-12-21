@@ -1,0 +1,11 @@
+Total Upload: 289.98 KiB / gzip: 95.31 KiB
+Your Worker has access to the following bindings:
+Binding                                                  Resource                  
+env.DB (capital-ledger-free)                             D1 Database               
+env.AI                                                   AI                        
+env.V10_EXECUTOR ("worker")                              Environment Variable      
+env.AUTO_PUBLISH ("true")                                Environment Variable      
+env.TELEGRAM_ENABLED ("false")                           Environment Variable      
+env.TELEGRAM_BOT_USERNAME ("CapitalLedgerNews_bot")      Environment Variable      
+
+--dry-run: exiting now.

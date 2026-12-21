@@ -1,0 +1,73 @@
+✔ Live-shaped NSE and BSE dates, empty links, SEBI day with offset (5.433677ms)
+✔ Page dates, modification separation and conflict (1.554848ms)
+{"version":10,"at":"2026-12-20T12:33:10.000Z","counts":{"published":40,"attempts":87,"batches":1,"rejections":{},"pageRequests":0,"remaining":47,"rejected":0},"fetches":2,"errors":["Tavily unconfigured"]}
+LOCAL batch 0 CPU microseconds { user: 35530, system: 37282 } SQL calls 15 batches 2
+{"version":10,"at":"2026-12-20T12:38:10.000Z","counts":{"published":80,"attempts":134,"batches":2,"rejections":{},"pageRequests":0,"remaining":7,"rejected":0},"fetches":2,"errors":[]}
+LOCAL batch 1 CPU microseconds { user: 23862, system: 0 } SQL calls 14 batches 2
+{"version":10,"at":"2026-12-20T12:43:10.000Z","counts":{"published":87,"attempts":141,"batches":3,"rejections":{},"pageRequests":0,"remaining":0,"rejected":0},"fetches":2,"errors":[]}
+LOCAL batch 2 CPU microseconds { user: 18846, system: 5363 } SQL calls 14 batches 2
+✔ 87 trusted backlog entries, freshest first, duplicate suppression, no story pages (102.919324ms)
+{"version":10,"at":"2026-12-20T12:33:10.000Z","counts":{"published":2,"attempts":4,"batches":1,"rejections":{"Future timestamp":1,"Outside rolling window":1},"pageRequests":0,"remaining":0,"rejected":2},"fetches":2,"errors":["Tavily unconfigured"]}
+✔ NSE PDF and XBRL publish immediately, current-hour cutoff, past boundary and future dates (3.974015ms)
+{"version":10,"at":"2026-12-20T12:33:10.000Z","counts":{"published":1,"attempts":2,"batches":1,"rejections":{"Outside official day":1},"pageRequests":0,"remaining":0,"rejected":1},"fetches":2,"errors":["Tavily unconfigured"]}
+✔ SEBI current day only, older item excluded without page fetch (3.333371ms)
+{"version":10,"at":"2026-12-20T12:33:10.000Z","counts":{"published":1,"attempts":1,"batches":1,"rejections":{},"pageRequests":0,"remaining":0,"rejected":0},"fetches":2,"errors":["NSE announcements HTTP 403","Tavily unconfigured"]}
+{"version":10,"at":"2026-12-20T13:33:10.000Z","counts":{"published":0,"attempts":1,"batches":1,"rejections":{},"pageRequests":1,"remaining":1,"rejected":0},"fetches":5,"errors":[]}
+{"version":10,"at":"2026-12-20T13:38:10.000Z","counts":{"published":0,"attempts":1,"batches":2,"rejections":{},"pageRequests":1,"remaining":1,"rejected":0},"fetches":2,"errors":[]}
+✔ One source failure cannot suppress another, retry state is visible (3.377659ms)
+✔ Tavily usage and hourly reservation, uncorroborated search held (7.193244ms)
+V10 cycle failed Error
+✔ Lease contention and failed SQL transaction preserve queue and archive (3.404375ms)
+{"version":10,"at":"2026-12-20T12:33:10.000Z","counts":{"published":0,"attempts":0,"batches":1,"rejections":{},"pageRequests":0,"remaining":0,"rejected":0},"fetches":3,"errors":["Tavily local cap"]}
+{"version":10,"at":"2026-12-20T12:33:10.000Z","counts":{"published":0,"attempts":0,"batches":1,"rejections":{},"pageRequests":0,"remaining":0,"rejected":0},"fetches":3,"errors":["Tavily usage guard"]}
+✔ Owner, signed-out API and PWA routes (14.226382ms)
+✔ Tier 3 independent pages agree on facts, wire copies, mismatches and speculation fail (1.82959ms)
+✔ Tavily account or local cap prevents paid requests (1.8217ms)
+{"version":10,"at":"2026-12-20T12:33:10.000Z","counts":{"published":1,"attempts":1,"batches":1,"rejections":{},"pageRequests":0,"remaining":0,"rejected":0},"fetches":2,"errors":["Tavily unconfigured"]}
+✔ Official BSE release and NSE empty-link item retain provenance (2.122015ms)
+{"version":10,"at":"2026-12-20T12:33:10.000Z","counts":{"published":1,"attempts":1,"batches":1,"rejections":{},"pageRequests":0,"remaining":0,"rejected":0},"fetches":2,"errors":["Tavily unconfigured"]}
+{"version":10,"at":"2026-12-20T12:38:10.000Z","counts":{"published":1,"attempts":1,"batches":2,"rejections":{},"pageRequests":0,"remaining":0,"rejected":0},"fetches":2,"errors":[]}
+{"version":10,"at":"2026-12-20T12:43:10.000Z","counts":{"published":2,"attempts":2,"batches":3,"rejections":{},"pageRequests":0,"remaining":0,"rejected":0},"fetches":2,"errors":[]}
+{"version":10,"at":"2026-12-20T12:33:10.000Z","counts":{"published":0,"attempts":2,"batches":1,"rejections":{"Conflicting dates":1,"HTTP 401":1},"pageRequests":1,"remaining":0,"rejected":2},"fetches":3,"errors":["Tavily unconfigured","livemint.com HTTP 401"]}
+{"version":10,"at":"2026-12-20T12:33:10.000Z","counts":{"published":0,"attempts":0,"batches":1,"rejections":{},"pageRequests":0,"remaining":0,"rejected":0},"fetches":2,"errors":["Moneycontrol Stale RSS","Tavily unconfigured"]}
+✔ Repeated feed suppressed, changed headline retained, modified-only timestamp never substituted (4.019524ms)
+✔ Cross-origin feed link gets no trust, multi-timestamp conflict is visible (1.551633ms)
+{"version":10,"at":"2026-12-20T12:43:10.000Z","counts":{"published":1,"attempts":1,"batches":2,"rejections":{},"pageRequests":0,"remaining":0,"rejected":0},"fetches":2,"errors":[]}
+✔ Stale feed detected and later retry recovers (3.207995ms)
+✔ Last dated flows survive NSE redirect then HTML error, invalid pair excluded (2.492182ms)
+✔ Existing archive rows preserved in retention journal and saved rows intact (1.198048ms)
+✔ Owner page script reports HTML error and clears stale output, recovers on JSON (10.540493ms)
+{"version":10,"at":"2026-12-20T12:33:10.000Z","counts":{"published":1,"attempts":1,"batches":1,"rejections":{},"pageRequests":0,"remaining":0,"rejected":0},"fetches":2,"errors":["Tavily unconfigured"]}
+{"version":10,"at":"2026-12-20T12:33:10.000Z","counts":{"published":1,"attempts":1,"batches":1,"rejections":{},"pageRequests":0,"remaining":0,"rejected":0},"fetches":2,"errors":["Tavily unconfigured"]}
+✔ Telegram delivery disabled by default, enabled runs queue, unpaired status stays explicit (6.201419ms)
+✔ Same session flow revisions are journalled (0.902669ms)
+{"version":10,"at":"2026-12-20T12:33:10.000Z","counts":{"published":40,"attempts":41,"batches":1,"rejections":{},"pageRequests":1,"remaining":1,"rejected":0},"fetches":3,"errors":["Tavily unconfigured"]}
+{"version":10,"at":"2026-12-20T12:38:10.000Z","counts":{"published":41,"attempts":42,"batches":2,"rejections":{},"pageRequests":1,"remaining":0,"rejected":0},"fetches":2,"errors":[]}
+✔ Trusted HTML overflow retains original evidence after the 40-item cap (33.545644ms)
+{"version":10,"at":"2026-12-20T12:33:10.000Z","counts":{"published":1,"attempts":1,"batches":1,"rejections":{},"pageRequests":0,"remaining":0,"rejected":0},"fetches":2,"errors":["Tavily unconfigured"]}
+{"version":10,"at":"2026-12-20T12:38:10.000Z","counts":{"published":1,"attempts":1,"batches":2,"rejections":{},"pageRequests":0,"remaining":0,"rejected":0},"fetches":2,"errors":[]}
+{"version":10,"at":"2026-12-20T12:43:10.000Z","counts":{"published":1,"attempts":1,"batches":3,"rejections":{},"pageRequests":0,"remaining":0,"rejected":0},"fetches":2,"errors":[]}
+{"version":10,"at":"2026-12-20T12:48:10.000Z","counts":{"published":1,"attempts":1,"batches":4,"rejections":{},"pageRequests":0,"remaining":0,"rejected":0},"fetches":2,"errors":[]}
+{"version":10,"at":"2026-12-20T12:53:10.000Z","counts":{"published":1,"attempts":1,"batches":5,"rejections":{},"pageRequests":0,"remaining":0,"rejected":0},"fetches":2,"errors":[]}
+{"version":10,"at":"2026-12-20T12:58:10.000Z","counts":{"published":1,"attempts":1,"batches":6,"rejections":{},"pageRequests":0,"remaining":0,"rejected":0},"fetches":2,"errors":[]}
+{"version":10,"at":"2026-12-20T13:03:10.000Z","counts":{"published":0,"attempts":0,"batches":1,"rejections":{},"pageRequests":0,"remaining":0,"rejected":0},"fetches":2,"errors":["Tavily unconfigured"]}
+{"version":10,"at":"2026-12-20T13:08:10.000Z","counts":{"published":0,"attempts":0,"batches":2,"rejections":{},"pageRequests":0,"remaining":0,"rejected":0},"fetches":2,"errors":[]}
+{"version":10,"at":"2026-12-20T13:13:10.000Z","counts":{"published":0,"attempts":0,"batches":3,"rejections":{},"pageRequests":0,"remaining":0,"rejected":0},"fetches":2,"errors":[]}
+{"version":10,"at":"2026-12-20T13:18:10.000Z","counts":{"published":0,"attempts":0,"batches":4,"rejections":{},"pageRequests":0,"remaining":0,"rejected":0},"fetches":2,"errors":[]}
+{"version":10,"at":"2026-12-20T13:23:10.000Z","counts":{"published":0,"attempts":0,"batches":5,"rejections":{},"pageRequests":0,"remaining":0,"rejected":0},"fetches":2,"errors":[]}
+{"version":10,"at":"2026-12-20T13:28:10.000Z","counts":{"published":0,"attempts":0,"batches":6,"rejections":{},"pageRequests":0,"remaining":0,"rejected":0},"fetches":2,"errors":[]}
+✔ 23 sources rotate in one hour on 12 scheduled ticks, without discovery blocking publication (8.907553ms)
+✔ Closing prices require complete membership and exact session, no invented observation hour (1.171193ms)
+✔ External execution disables Worker cron, no HTTP or database mutations (0.218067ms)
+✔ Cross-publisher repeats and changed tracking links collapse, corrections and later stages stay (1.940556ms)
+{"version":10,"at":"2026-12-20T12:33:10.000Z","counts":{"published":1,"attempts":3,"batches":1,"rejections":{"Duplicate":2},"pageRequests":0,"remaining":0,"rejected":2},"fetches":2,"errors":["Tavily unconfigured"]}
+{"version":10,"at":"2026-12-20T12:38:10.000Z","counts":{"published":1,"attempts":5,"batches":2,"rejections":{"Duplicate":4},"pageRequests":0,"remaining":0,"rejected":4},"fetches":2,"errors":[]}
+✔ Same run, next run, cross-source and new Worker instance publish only one story and one alert (11.089766ms)
+ℹ tests 26
+ℹ suites 0
+ℹ pass 26
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 392.224156

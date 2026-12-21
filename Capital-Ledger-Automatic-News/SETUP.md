@@ -1,20 +1,49 @@
-# Capital Ledger — automatic hourly news (free-tier pilot)
+# Controlled rollout
 
-This patch changes the existing independent Cloudflare Worker; it does **not** replace the D1 database, account logins, seeds, or original ChatGPT-hosted site. It is a conservative source-gated news pilot, not equivalent to a full analyst or the ChatGPT research tools. Market reports, institutional flows, company metrics and full IPO valuation/prospectus extraction remain separate/unimplemented by this pilot. News may be omitted when sources omit publication dates, document links reject HEAD, feeds are blocked, quotas are exhausted, the model cannot verify evidence, or CPU limits are encountered. No promise of complete coverage or independently audited AI facts. Personal research and education only.
+This is an update to an existing installation. Configuration points to the original production Worker and database. Keep the repository private. No credentials, backup or seed data are supplied. Do not merge into an auto-deploy branch until release gates pass.
 
-## One-time setup (no repeated uploads or imports)
+## Local checks
 
-1. Sign in at https://app.tavily.com/ and create a free Researcher API key. Do not enable pay-as-you-go. The basic search budget is one request per UTC hour, at most 744 in a 31-day month; other usages of your account count against its 1,000-credit allowance.
-2. Open Cloudflare > Workers & Pages > the-capital-ledger > Settings > Variables and Secrets. Add a **Secret** named `TAVILY_API_KEY` with the Tavily key. Never paste the key into chat, a public file, or GitHub. Keep the existing `OWNER_PASSWORD` secret and `DB` binding unchanged. Keep your Workers plan Free; the included Workers AI quota stops at the provider limit. Do not enable paid AI billing or paid search.
-3. In the existing GitHub repo `yuzi18dec-wq/The-capital-ledger`, replace only `wrangler.toml` and `worker/index.js` and add `worker/auto-desk.js` from this patch. Commit these three files to the existing deployment branch. The existing GitHub integration should deploy the code. Do NOT upload any seed files, change D1, rotate the owner password, or create a new Worker. The `AI` binding is declared by the configuration. Confirm the deployment succeeds and the AI binding exists.
-4. Sign into the independent website as owner and visit `/desk-review`. You can press **Check this hour** once for initial testing; the already-configured 15-minute Cron automatically checks once per hourly slot without this button, and calls the existing Telegram retention/processing every interval. Verify that status records source results and either actual new articles or an honest no-new-events state. Check Cloudflare logs for CPU-limit errors and AI quota/availability. Do not use a successful fixture test as proof that live providers are reachable.
+Use Node 24 and Python 3.11 or later in this directory.
 
-## Behaviour
-- Direct official RBI/SEBI/Fed RSS feeds and one rotating search over filings, IPO, economy, markets, global and corporate themes. Search results are source-gated by domain and date, and regulator documents are prioritized; secondary stories require a separate corroborating report.
-- A local evidence, numeric token and duplicate gate plus a second model verification pass. Reject unclear dates or unverified passages; no GMP, stale prices or invented data. The model is not an independent human verifier; it can still misunderstand sources. Actual event novelty is not guaranteed by similarity matching alone.
-- Publish new eligible news through the existing core; compare archive/expired metadata, preserve original headlines and existing 14-day retention and Telegram behaviour. Read back the edition and archive. Zero additions are valid. The active edition has the existing 100-story limit.
-- At most one claimed search per hour, no automatic paid fallback, no API keys in files. Existing news retained when no candidate passes.
-- Actual free Worker CPU and external source accessibility must be tested on your deployment. If free-tier CPU is insufficient, shift discovery to a free CI runner while retaining the private site and database; that will require separate setup and budget monitoring.
+```sh
+export QA_DIR="$(mktemp -d)"
+node --test tests/qa.mjs
+python -B tests/backup_test.py
+python tests/browser.py
+```
 
-## Local tests
-The synthetic test was run with Node using in-memory storage, mocked search, AI, and URL responses. It checks date/evidence/numeric/duplicate gates, rejection of uncorroborated secondary reports, hourly claim, publication and archive readback. It does not verify Cloudflare production or current market facts. No mock records are included in the patch or deployed.
+The last command requires Playwright and its Chromium browser. Set CHROMIUM to a supported binary if necessary. Network requests are intercepted in that test. For public read-only source checks, run the commands below. They use real network requests. The two database tests use disposable SQLite and do not supply a Tavily key or any Telegram pairing. Inspect the JSON results for partial failures.
+
+```sh
+node ops/live-check.mjs
+node tests/live-shadow.mjs
+node tests/market-live.mjs
+```
+
+## Local Worker runtime test
+
+The test uses the bundled Worker, in-memory Miniflare D1 and intercepted feed requests. In a disposable checkout, use Wrangler 4.176.0, Miniflare 4.20260730.0 and the Linux workerd 2026-12-16 binary included with that Wrangler. The older binary bundled with Miniflare 4 cannot emulate the configured compatibility date. Use the platform-specific workerd path if different.
+
+```sh
+npm install --no-save --ignore-scripts wrangler@4.176.0 miniflare@4.20260730.0
+./node_modules/.bin/wrangler deploy --dry-run --outdir bundle
+MINIFLARE_WORKERD_PATH="$PWD/node_modules/@cloudflare/workerd-linux-64/bin/workerd" node tests/platform.mjs bundle/index.js
+```
+
+## Before production
+
+1. Compare the supplied source snapshot with the authenticated default branch and the deployed Worker version. Preserve any newer changes. Record current version ID, routes, bindings, limits, trigger, secrets by name only and a rollback version. Check the D1 database ID. Never paste secrets into chat, logs or Git.
+2. Use an isolated staging Worker and isolated staging D1 with a sanitized schema. Give staging a different name, database ID and hostname. Strip production users, watchlists, subscriptions, pairing and tokens. Disable Telegram. Test with the same platform plan and limits. Check the owner and viewer login, protected writes, saved stories, sorting, install, offline access and service worker upgrade. Run a full 12-tick rotation plus a rollover and simulate failures. Confirm no lost rows or stalled cursor and inspect CPU, memory, requests, D1 size and query counts, including push and maintenance. Test one real Tavily request only with a controlled key and reconcile usage. Never send trial alerts to production users.
+3. Choose one executor after staging. The original Worker cron is configured every five minutes. Local CPU measurements exceed 10 ms on some workloads. Do not deploy heavy work to a Free cron without proof. An alternative for a private host is below. Keep the existing owner password, session storage, pairing key and any previously configured secrets intact.
+4. Before production writes, use an authenticated Wrangler CLI and a private encrypted directory outside the checkout. Run `python -B ops/backup.py /absolute/private/new-directory`. It reads remote counts, exports D1, rechecks counts, restores SQL into temporary SQLite, checks integrity, foreign keys and chunk continuity, and writes a hash and counts to verified.json only after passing. Confirm the database ID and hash independently. Store a protected second copy. The export contains personal information. No production restore, table migration or deletion is part of deployment. Stop on any error. Test the export in an isolated restore target first.
+5. Deploy only after the above checks through the authenticated deployment workflow. Monitor the new version ID, HTTP status and content type at /, /desk-review, /api/independent/status, /api/edition, /api/archive and /api/intelligence, and cron outcomes over 12 ticks. Compare backups, viewer counts and saved data. Inspect v10-status.json, v10-state.json and v10-publications/ in ledger_documents via the application storage reader, which understands chunks. The old pending document remains intact. V10 imports it once when no V10 state exists. Legacy status documents no longer drive the UI.
+6. If a gate fails, pause the new executor and use the previous Worker version and configuration. Keep all V10 keys, audit rows and the original D1 in place. Do not restore an old backup over new user activity. Reconcile any update window in an isolated database before additive repair. Recheck the old queue against archive IDs before restarting the old scheduler.
+
+## Optional private Node executor
+
+After testing the alternate integration in staging, configure V10_EXECUTOR as external on the web Worker. This disables its automatic and manual research triggers. The external scheduler assumes responsibility for maintenance. Use a private authenticated Node host with a locally pinned Wrangler installation supporting getPlatformProxy and remote bindings. Match runner.toml to the verified database only. For staging replace its binding too. Configure V10_RUN as enabled, V10_BACKUP_DIRECTORY to the protected verified export folder, and optionally TAVILY_API_KEY, TAVILY_MONTHLY_CAP and Telegram settings through the host's secret manager. Schedule `node ops/runner.mjs` from this directory every five minutes with overlap disabled. Monitor nonzero exits and missed starts. This runner uses real remote D1 after checking the backup hash. It has only been syntax-checked here. Remote proxy and authentication require a live staging test before use.
+
+## Storage and operating notes
+
+The engine reuses ledger_documents, the existing lease and Tavily budget counters. It writes V10 state, per-hour search receipts, publications and health diagnostics. Visible article retention remains 14 days. Outgoing rows are preserved under v10-retained/ and superseded observations under v10-history/. Monitor D1 capacity, especially the history journals. Per-user saves and offline keys keep their existing formats. Source excerpts are attributed to feeds. Tier 1 and Tier 2 bypass the editorial score and corroboration checks. The domain check, privacy filter and timestamp policy always apply.

@@ -1,0 +1,7 @@
+name = "the-capital-ledger"
+compatibility_date = "2026-12-13"
+[[d1_databases]]
+binding = "DB"
+database_name = "capital-ledger-free"
+database_id = "e360fd3d-fcc3-466c-b31c-b51cd39d77f6"
+remote = true

@@ -4,10 +4,10 @@ import {indiaDay,calendar,localStamp} from './dates.js'
 import {publishIntelligence,publishMarketReports,readJSON,reportValid,companyValid} from './core.js'
 import {atomic} from './storage.js'
 
-const root='https://www.nseindia.com/api/'
+const root='https://www.nseindia.in/api/'
 export const endpoints={
  indices:root+'allIndices',flows:root+'fiidiiTradeReact',
- equities:root+'equity-stockIndices?index=NIFTY%2050',
+ equities:'https://www.niftyindices.com/IndexConstituent/ind_nifty50list.csv',
  filings:root+'corporate-announcements?index=equities'
 }
 const number=v=>typeof v==='number'?Number.isFinite(v)?v:null:
@@ -20,8 +20,9 @@ const source=k=>({url:endpoints[k],label:'NSE India · '+k})
 const normal=t=>new Date(t).toISOString()
 const recent=(t,now)=>Number.isFinite(t)&&t<=now&&now-t<86400000
 export function indexReport(data,now){
- const time=stamp(data?.timestamp),day=indiaDay(now)
- if(!recent(time,now)||indiaDay(time)!==day||!Array.isArray(data?.data))return null
+ const time=stamp(data?.timestamp)
+ if(!Number.isFinite(time)||time>now||now-time>7*86400000||!Array.isArray(data?.data))return null
+ const day=indiaDay(time)
  const asOf=normal(time),hh=normal(time+19800000).slice(11,16)
  const kind=hh<'09:15'?'pre':hh<'15:30'?'intraday':'close'
  const metrics=[]
@@ -34,7 +35,7 @@ export function indexReport(data,now){
  }
  if(metrics[0]?.[1]!=='NIFTY 50')return null
  const n=metrics[0],sectors=metrics.filter(x=>x[0]==='Sector performance').sort((a,b)=>b[4]-a[4])
- const report={sessionDate:day,kind,asOf,headline:'NIFTY 50 at '+n[2]+' · '+hh+' IST',
+ const report={sessionDate:day,kind,asOf,headline:day+' · NIFTY 50 at '+n[2]+' · '+hh+' IST',
   summary:'NSE reported a '+n[4]+'% change in the NIFTY 50. '+(sectors.length>1?sectors[0][1]+' led the tracked sectors at '+sectors[0][4]+'%. '+sectors.at(-1)[1]+' was weakest at '+sectors.at(-1)[4]+'%.':''),
   metrics,sources:[source('indices')],analysis:[],drivers:[],watch:[],
   limitations:['Exchange snapshot at the stated time. A post-session reading may precede final settlement.']}
@@ -67,26 +68,33 @@ export function filings(data,now){
  if(!Array.isArray(data))return []
  const rows=[]
  for(const x of data){
-  const time=stamp(x.an_dt||x.exchdisstime),company=String(x.sm_name||x.symbol||'').trim()
+  const time=[x.exchdisstime,x.an_dt].map(stamp).find(Number.isFinite),company=String(x.sm_name||x.symbol||'').trim()
   if(!recent(time,now)||!company||!x.desc||!x.attchmntFile)continue
   let u;try{u=new URL(x.attchmntFile)}catch{continue}
-  if(u.protocol!=='https:'||u.port||u.username||u.password||!['nsearchives.nseindia.com','archives.nseindia.com','www.nseindia.com'].includes(u.hostname))continue
+  if(u.protocol!=='https:'||u.port||u.username||u.password||!['nsearchives.nseindia.in','archives.nseindia.in','nsearchives.nseindia.com','archives.nseindia.com','www.nseindia.com'].includes(u.hostname))continue
   const title=company+' — '+String(x.desc).trim()
-  if(!/financial results|acquisition|dividend|buyback|merger|credit rating|order win|default|insolvency|resignation|stock split|capital raising|bonus issue/i.test(title))continue
+  
   let xml=null
   try{
    const file=new URL(x.xbrlFile||x.xbrl||x.xbrlUrl||u.href)
-   if(file.protocol==='https:'&&!file.username&&!file.password&&!file.port&&['nsearchives.nseindia.com','archives.nseindia.com'].includes(file.hostname)&&/\.xml$/i.test(file.pathname))xml=file.href
+   if(file.protocol==='https:'&&!file.username&&!file.password&&!file.port&&['nsearchives.nseindia.in','archives.nseindia.in','nsearchives.nseindia.com','archives.nseindia.com'].includes(file.hostname)&&/\.xml$/i.test(file.pathname))xml=file.href
   }catch{}
   const ticker=String(x.symbol||'').trim()
   rows.push({url:u.href,title,time,company,xml,ticker,industry:String(x.industry||'').slice(0,130),feed:true,label:'NSE filing',feedDescription:String(x.attchmntText||'').slice(0,650),feedTimes:[{kind:'NSE disclosure',time}]})
  }
  return rows.sort((a,b)=>b.time-a.time).slice(0,60)
 }
-async function dataAt(url,isXML=false){
- const res=await fetch(url,{redirect:'error',headers:{Accept:isXML?'application/xml, text/xml':'application/json'},signal:AbortSignal.timeout(9000)})
- if(!res.ok)throw Error('HTTP '+res.status)
- if(!(isXML?/xml/i:/json/i).test(res.headers.get('content-type')||''))throw Error('Expected JSON')
+async function dataAt(url,isXML=false,budget,depth=0){
+ const res=await fetch(url,{redirect:'manual',headers:{Accept:isXML==='csv'?'text/csv, application/octet-stream':isXML?'application/xml, text/xml':'application/json'},signal:AbortSignal.timeout(9000)})
+ if(res.status>=300&&res.status<400){
+  await res.body?.cancel()
+  const target=new URL(res.headers.get('location')||url,url)
+  if(depth>=2||!budget.remaining||target.protocol!=='https:'||target.username||target.password||target.port||!['www.nseindia.com','www.nseindia.in','nsearchives.nseindia.com','nsearchives.nseindia.in','archives.nseindia.com','archives.nseindia.in'].includes(target.hostname))throw Error('Redirect refused')
+  budget.remaining--
+  return dataAt(target.href,isXML,budget,depth+1)
+ }
+ if(!res.ok){await res.body?.cancel();throw Error('HTTP '+res.status)}
+ if(!(isXML==='csv'?/csv|octet-stream/i:isXML?/xml/i:/json/i).test(res.headers.get('content-type')||'')){await res.body?.cancel();throw Error(isXML?'Expected XML':'Expected JSON')}
  const rd=res.body.getReader(),dec=new TextDecoder()
  let text='',n=0
  try{while(true){
@@ -96,13 +104,58 @@ async function dataAt(url,isXML=false){
  }}finally{await rd.cancel().catch(()=>{})}
  text+=dec.decode();return isXML?text:JSON.parse(text)
 }
+// Both files are official. Never assign an intraday time to a calendar-date close.
+function csvLine(line){
+ const cols=[]
+ let cell='',quoted=false
+ for(let i=0;i<line.length;i++){
+  if(line[i]==='"'){
+   if(quoted&&line[i+1]==='"'){cell+='"';i++}else quoted=!quoted
+  }else if(line[i]===','&&!quoted){cols.push(cell.trim());cell=''}
+  else cell+=line[i]
+ }
+ if(quoted)throw Error('Invalid CSV record')
+ cols.push(cell.trim())
+ return cols
+}
+export function closePrices(members,prices,day){
+ const lines=members.trim().split(/\r?\n/),sessions=prices.trim().split(/\r?\n/)
+ if(csvLine(lines.shift()).join()!=='Company Name,Industry,Symbol,Series,ISIN Code'||
+    csvLine(sessions.shift()).slice(0,9).join()!=='SYMBOL,SERIES,DATE1,PREV_CLOSE,OPEN_PRICE,HIGH_PRICE,LOW_PRICE,LAST_PRICE,CLOSE_PRICE')throw Error('Invalid CSV headers')
+ const allowed=new Map()
+ for(const line of lines){
+  const [company,sector,ticker,series]=csvLine(line)
+  if(company&&series==='EQ'&&ticker)allowed.set(ticker,{company,sector,ticker})
+ }
+ if(allowed.size!==50)throw Error('Invalid CSV membership')
+ const result=new Map()
+ for(const line of sessions){
+  const cells=line.split(',').map(x=>x.trim()),[ticker,series,date]=cells
+  if(series!=='EQ'||!allowed.has(ticker))continue
+  const price=number(cells[8]),prior=number(cells[3])
+  if(calendar(date)!==day||!(price>0)||!(prior>0)||result.has(ticker))throw Error('Invalid CSV prices')
+  result.set(ticker,{...allowed.get(ticker),price,change:(price/prior-1)*100,asOf:day,dayOnly:true})
+ }
+ if(result.size!==50)throw Error('Incomplete CSV prices')
+ return [...result.values()]
+}
+async function fetchCloses(now,budget){
+ const index=await dataAt(endpoints.indices,false,budget)
+ const time=stamp(index?.timestamp)
+ if(!Number.isFinite(time)||time>now||now-time>7*86400000||normal(time+19800000).slice(11,16)<'15:30')throw Error('No current closing session')
+ const day=indiaDay(time),url='https://nsearchives.nseindia.in/products/content/sec_bhavdata_full_'+day.split('-').reverse().join('')+'.csv'
+ if(budget.remaining<2)throw Error('Budget deferred')
+ budget.remaining-=2
+ const [members,prices]=await Promise.all([dataAt(endpoints.equities,'csv',budget),dataAt(url,'csv',budget)])
+ return {source:{url,label:'NSE daily closing prices · '+day},membership:endpoints.equities,rows:closePrices(members,prices,day)}
+}
 export async function collectMarket(env,now,budget,found,kinds=Object.keys(endpoints)){
  const status={}
  for(const [kind,url] of Object.entries(endpoints).filter(([kind])=>kinds.includes(kind))){
   if(budget.remaining<1){status[kind]='Budget deferred';continue}
   budget.remaining--
   try{
-   const data=await dataAt(url)
+   const data=kind==='equities'?await fetchCloses(now,budget):await dataAt(url,false,budget)
    if(kind==='filings'){
     const rows=filings(data,now);found.push(...rows);status[kind]=rows.length
     try{status.results=await collectResults(env,rows,budget)}catch{status.results='Import failed'}
@@ -115,15 +168,19 @@ export async function collectMarket(env,now,budget,found,kinds=Object.keys(endpo
     if(!r)throw Error('No current index snapshot')
     await publishMarketReports(env,[r]);status.indices=r.asOf
    }else{
-    const rows=quotes(data,now)
+    const rows=data.rows
     if(!rows.length)throw Error('No current quotes')
     await atomic(env,async tx=>{
      const prev=await readJSON(tx,'nse-companies-v94.json',null)
-     if(!prev||rows[0].asOf>=prev.rows[0].asOf)await tx.BUCKET.put('nse-companies-v94.json',JSON.stringify({source:source('equities'),rows}))
+     if(prev&&rows[0].asOf<prev.rows[0].asOf)throw Error('No current quotes')
+     if(JSON.stringify(prev?.rows)!==JSON.stringify(rows)){
+      if(prev)await tx.BUCKET.put('v10-history/equities/'+crypto.randomUUID(),JSON.stringify(prev))
+      await tx.BUCKET.put('nse-companies-v94.json',JSON.stringify(data))
+     }
     })
-    status.equities=rows.length
+    status.equities=rows.length;status.sessionDate=rows[0].asOf
    }
-  }catch(e){status[kind]=/^(?:HTTP \d+|No current|No dated|Response too|Expected JSON)/.test(e.message)?e.message:'Unavailable or invalid data'}
+  }catch(e){status[kind]=/^(?:HTTP \d+|Invalid CSV|Incomplete CSV|Budget deferred|No current|No dated|Response too|Expected JSON|Redirect refused)/.test(e.message)?e.message:e.name==='TimeoutError'?'Timed out':e.name==='SyntaxError'?'Malformed JSON':'Network, schema or storage failure'}
  }
  return status
 }
@@ -185,7 +242,7 @@ async function collectResults(env,rows,budget){
   if(budget.remaining<1||out.checked>=3)break
   budget.remaining--;out.checked++
   try{
-   const xml=await dataAt(filing.xml,true)
+   const xml=await dataAt(filing.xml,true,budget)
    const record=financialRecord(xml,filing)
    if(!record||!companyValid(record))throw Error('Unsupported filing')
    records.push(record);known.add(filing.xml)
