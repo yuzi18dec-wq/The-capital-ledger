@@ -22,3 +22,12 @@ test('no unsupported narrative with missing details',()=>{
  const [s,i]=brief('Unspecific update','Unspecific update')
  assert.match(s,/Headline only/);assert.match(i,/does not establish/)
 })
+test('NSE subject suffix does not hide the actual press release',()=>{
+ const [s,i]=brief('Example Limited — Press Release','Example Limited announces &#8377;1,800 crore investment in a new pipe facility. |SUBJECT: Press Release')
+ assert.match(s,/₹1,800 crore/);assert.doesNotMatch(s,/SUBJECT/);assert.match(i,/pipe demand/)
+})
+test('cached context requires matching URL, headline and original timestamp',()=>{
+ const row=['Companies','Event | tier=2 | published=123','Example Ltd to invest ₹100 crore','Summary: Publisher feed · 2026-12-21T07:07:25.000Z','Market impact: Review','source','url']
+ const view=time=>presentEdition({stories:[row]},{url:{signature:JSON.stringify(['Publisher',true,row[2],time,[],'The factory will make 500 units per month.'])}}).stories[0][3]
+ assert.match(view(123),/500 units/);assert.doesNotMatch(view(124),/500 units/)
+})
