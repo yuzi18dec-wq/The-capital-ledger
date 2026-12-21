@@ -25,7 +25,7 @@ test('Page dates, modification separation and conflict',()=>{
 })
 test('87 trusted backlog entries, freshest first, duplicate suppression, no story pages',async()=>{
  const {get,put,env,count}=setup()
- const rows=Array.from({length:87},(_,i)=>({title:'Example unclassified notice '+i,url:mint+i,feed:true,label:'Mint',time:base-87000+i*1000,queuedAt:base-1000}))
+ const rows=Array.from({length:87},(_,i)=>({title:'Example securities notice '+i,url:mint+i,feed:true,label:'Mint',time:base-87000+i*1000,queuedAt:base-1000}))
  await put('auto-v5-pending.json',rows)
  await put('saved-stories/example.json',[1])
  for(let i=0;i<3;i++){
@@ -50,7 +50,7 @@ test('NSE PDF and XBRL publish immediately, current-hour cutoff, past boundary a
 test('SEBI current day only, older item excluded without page fetch',async()=>{
  const {env,responses,put,get}=setup()
  await put('v10-state.json',{cursor:2,pending:[]})
- responses.set(feeds[2][1],()=>new Response(rss(item('Short','https://www.sebi.gov.in/a','20 Dec, 2026 +0530')+item('Old','https://www.sebi.gov.in/b','18 Dec, 2026 +0530'))))
+ responses.set(feeds[2][1],()=>new Response(rss(item('SEBI securities rules','https://www.sebi.gov.in/a','20 Dec, 2026 +0530')+item('Old','https://www.sebi.gov.in/b','18 Dec, 2026 +0530'))))
  const s=await runAuto(env,null,base)
  assert.equal(s.newStories,1);assert.equal(s.pageRequests,0);assert.match((await get('edition.json')).stories[0][1],/dayOnly=2026-12-20/)
 })
@@ -154,7 +154,7 @@ test('Stale feed detected and later retry recovers',async()=>{
  responses.set(feeds[cursor][1],()=>new Response(rss('<lastBuildDate>Mon, 03 Jun 2024 23:00:01 +0530</lastBuildDate>')))
  const s=await runAuto(env,null,base);assert.equal(s.health.Moneycontrol.last,'Stale RSS')
  await put('v10-state.json',{...await get('v10-state.json'),cursor})
- responses.set(feeds[cursor][1],()=>new Response(rss(item('New story','https://www.moneycontrol.com/news'))))
+ responses.set(feeds[cursor][1],()=>new Response(rss(item('New earnings story','https://www.moneycontrol.com/news'))))
  const next=await runAuto(env,null,base+600000)
  assert.equal(next.health.Moneycontrol,undefined);assert.equal(next.newStories,1)
 })
@@ -211,9 +211,9 @@ test('Same session flow revisions are journalled',async()=>{
 })
 test('Trusted HTML overflow retains original evidence after the 40-item cap',async()=>{
  const {env,put,responses}=setup()
- const queue=Array.from({length:41},(_,i)=>({title:'Delayed release '+i,url:mint+i,feed:true,label:'Mint',time:i?base:null}))
+ const queue=Array.from({length:41},(_,i)=>({title:'Delayed earnings release '+i,url:mint+i,feed:true,label:'Mint',time:i?base:null}))
  await put('auto-v5-pending.json',queue)
- responses.set(mint+0,()=>new Response('<h1>Delayed release 0</h1><meta name="datePublished" content="'+iso(base-1)+'">',{headers:{'Content-Type':'text/html'}}))
+ responses.set(mint+0,()=>new Response('<h1>Delayed earnings release 0</h1><meta name="datePublished" content="'+iso(base-1)+'">',{headers:{'Content-Type':'text/html'}}))
  const s=await runAuto(env,null,base)
  assert.equal(s.newStories,40);assert.equal(s.pageRequests,1)
  const next=await runAuto(env,null,base+300000)
