@@ -92,7 +92,7 @@ test('Owner, signed-out API and PWA routes',async()=>{
  for(const path of ['/','/desk-review','/api/independent/status','/ledger-sw.js','/manifest.webmanifest']){
   const res=await req(path);assert.equal(res.status,200,path)
   const body=await res.text()
-  if(path==='/')assert.match(body,/V10/)
+  if(path==='/')assert.match(body,/V11/)
   if(process.env.QA_DIR&&['/','/desk-review'].includes(path))writeFileSync(process.env.QA_DIR+(path==='/'?'/home.html':'/review.html'),body)
  }
 })
