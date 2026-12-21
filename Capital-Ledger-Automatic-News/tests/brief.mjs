@@ -100,3 +100,14 @@ test('BSE reads past 1.5MB, distinguishes partial and broken feeds',async()=>{
  assert.equal(limited.partial,'item limit')
  await assert.rejects(bse11(new Response('<rss>'+now),t,{}),/Invalid RSS/)
 })
+test('V11 live headline regressions and unchanged source records',()=>{
+ const ipo="Jungle Ventures sees Atomberg's $1 billion IPO as blueprint for AI startups"
+ assert.equal(editorial(ipo).main,false)
+ assert.ok(editorial('Acme files DRHP for IPO').main)
+ for(const [title,want] of [['Cyber fraud at Bank of Maharashtra exposes weak links in security',/recoveries/i],['Gwalior telecom manufacturing zone to begin production in H1 2028: Scindia',/equipment/i]]){
+  const original=['Companies','Title | tier=2',title,'Summary: '+title,'Market impact: Unclear.\nRisk: Unknown.','Publisher','https://www.livemint.com/a']
+  assert.match(checkedBrief(title)[1],want)
+  assert.match(presentEdition({stories:[original]}).stories[0][4],want)
+  assert.ok(original[4].includes('Unclear'))
+ }
+})
