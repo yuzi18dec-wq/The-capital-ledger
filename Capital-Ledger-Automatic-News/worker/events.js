@@ -23,6 +23,13 @@ export class LedgerEvents {
   }catch{path=''}
   let title=s[2].normalize('NFKC').toLowerCase()
    .replace(/\s+(?:\||[-–—])\s+(?:the economic times|et markets|business standard|reuters|wsj|mint|livemint|stock market news|company business news|today news|cnbc|bbc(?: news)?|financial express)\s*$/i,'')
+   .replace(/^([a-z ]{5,80}):\s*([a-z]{2,8})\s+/,(full,prefix,abbr)=>{
+    const words=prefix.trim().split(/\s+/)
+    if(words.length<abbr.length||words.slice(0,abbr.length).map(w=>w[0]).join('')!==abbr)return full
+    const rest=words.slice(abbr.length)
+    return rest.every(w=>/^(?:acquisitions|news|updates|results)$/.test(w))?abbr+' ':full
+   })
+   .replace(/\b(sale|deal|transaction) (?:emerges (?:as )?(?:the )?marquee deal|leads)$/,'$1')
    .replace(/\b(?:rs\.?|inr)\s*(?=\d)/g,'₹').replace(/\busd\s*(?=\d)/g,'$')
    .replace(/(?<=\d),(?=\d)/g,'').replace(/\b(?:per cent|percent)\b/g,'%')
    .replace(/\bcr\.?\b/g,'crore').replace(/\bmn\b/g,'million').replace(/\bbn\b/g,'billion')
