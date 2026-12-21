@@ -42,7 +42,10 @@ export function brief(title,...details){
  let summary=detail?.replace(/^.{1,130}? has informed the (?:stock )?exchange (?:about|regarding) ['"]?(?:intimation regarding )?/i,'').replace(/['"]\.?$/,'').replace(/\bMTPA\b/gi,'million tonnes a year').replace(/\bYoY\b/gi,'year on year').replace(/\bQoQ\b/gi,'from the previous quarter')
  let impact='',risk=''
  const explain=(effect,downside)=>{impact=effect;risk=downside}
- if(/declaration of NAV\b/i.test(title)){
+ if(editorial(title).debt){
+  summary||=title
+  explain('New borrowing can fund operations or replace existing debt.','Interest costs and repayment dates matter. Refinancing may leave total debt unchanged.')
+ }else if(/declaration of NAV\b/i.test(title)){
   const nav=detail?.match(/as (?:on|of) ([A-Za-z]+ \d{1,2}, \d{4}) is (?:Rs\.?|₹)\s*([\d,]+(?:\.\d+)?)(?:\.|\s|$)/i)
   if(nav)summary='The fund reported ₹'+nav[2]+' per unit on '+nav[1]+'.'
   else summary||='The fund announced its net asset value per unit. The notice title does not include the amount.'
@@ -190,6 +193,7 @@ export function financial(a){
  const t=a.title,body=[t,a.description,a.feedDescription].filter(Boolean).join(' ')
  if(/\b(?:football|cricket|film|actor|actress|celebrity|temple|wedding|sports|olympics?)\b/i.test(t)&&!/\b(?:revenue|earnings|sponsorship|broadcast rights|investments?|tax|sales|profits?|ipo|stock price|share price|acquisition|market cap)\b/i.test(body))return false
  if(offTopic(t)&&!/\b(?:earnings|funding|revenue|sponsorship|broadcast rights|share price|acquisition|financial results)\b/i.test(body))return false
+ if(editorial(t).funding)return true
  if(a.tier===1&&/^(NSE|BSE)\b/i.test(a.label)&&/\/(?:corporate|xml-data\/corpfiling|companies-listing)\//i.test(a.url))return true
  return /\b(?:stocks?|shares? (?:jump|gain|climb|rally|fall|surge|rise|drop|sink|crash|up|down|price|buyback|issue|trade|worth|slip)|equities|nifty|sensex|nasdaq|wall street|s&p 500|ipo|drhp|qip|etfs?|nav|mutual funds?|earnings|profits?|revenue|ebitda|financials?|dividends?|buybacks?|investments?|invests?|fundraising|funding|capex|contracts?|order book|bags? .{0,45}orders?|mergers?|acqui(?:re[sd]?|sitions?)|takeover|stake|valuation|banking|banks?|loans?|deposits?|credit|debt|bonds?|treasur(?:y|ies)|yields?|inflation|cpi|gdp|fiscal|budget|tax(?:es)?|tariffs?|exports?|imports?|trade deals?|monetary|policy rates?|repo|rate (?:cut|hike)|interest rates?|forex|currency|rupee|dollar|oil|brent|gold prices?|commodities|bitcoin|crypto|insolvency|bankruptcy|sebi|rbi|fomc|unemployment|payrolls|industrial output|trade deficit|economy|capex|merchandise trade|exports?|sanctions|freight rates|gas prices|fuel prices|shipping costs|food prices|mortgages?|factory orders|housing sales|real estate|electricity prices|power tariffs|financial stability|central bank|federal reserve|ecb|currency intervention|retail sales|supply chain|production cuts?|factory output|market cap|capital markets?|audit(?:or)?s?|ceo resigns|board meeting|securities|exchange filing)\b/i.test(body)
 }
@@ -214,4 +218,27 @@ export function checkedBrief(title,...details){
  const source=new Set(numbers([title,...details].join(' ')))
  if(numbers(pair.join(' ')).some(n=>!source.has(n)))return ['Summary: '+title,'Market impact: Financial figures need review.\nRisk: The size of the effect is uncertain.']
  return pair
+}
+
+// Shared, deterministic routing. Keep self-contained for the browser.
+export function editorial(title, tier=2, age=0){
+ const t=String(title).replace(/[-–—_/]/g,' ').replace(/\s+/g,' ')
+ const issue=/\b(?:issu(?:es?|ed|ance|ing)|allot(?:s|ment|ted)?|rais(?:e[sd]?|ing)|float(?:s|ed)?|launch(?:es|ed)?|approv(?:es?|ed|al)|placement|borrow(?:ing|s|ed)?|proposes?)\b/i.test(t)
+ const debt=issue&&/\b(?:debentures?|ncds?|bonds?|senior notes?|secured notes?|convertible notes?|commercial paper|debt|borrowings?|term loans?|masala bonds?|ecbs?)\b/i.test(t)&&!/\b(?:redemption|interest payment|payment of interest|record date for interest)\b/i.test(t)
+ const funding=debt||/\braise[sd]? (?:₹|\$)\s*\d/i.test(t)||/\b(?:fund ?raising|capital raising|rights issue|preferential issue|qualified institutional placement|qip|raises? (?:rs|usd)|ipo|drhp|rhp)\b/i.test(t)
+ const urgent=/\b(?:defaults?|insolvency|bankruptcy|fraud|repo rate|profit warning|trading suspension|moratorium|auditor resign\w*|downgrad\w*)\b/i.test(t)
+ const decision=/\b(?:acqui[rs]\w*|divest\w*|merger|demerger|takeover|buybacks?|stock split|bonus issue|capex|capital expenditure|capacity expansion|order win|wins? (?:a |an )?.{0,35}(?:contract|order)|penalt(?:y|ies)|restructuring|dividend (?:declared|approved)|declares? .{0,25}dividend)\b/i.test(t)
+ const notice=/\b(?:reply to clarification|clarification sought|trading window|window closure|investor (?:meet\w*|call|presentation)|analysts? (?:meet\w*|call)|conference call|earnings (?:call|concall)|concall|audio recording|transcripts?|agm|egm|annual general meeting|extraordinary general meeting|shareholders?['’]? meet\w*|board meeting|meeting of (?:the )?(?:board|shareholders)|postal ballot|scrutinizer|voting results?|newspaper|loss of share|duplicate share|compliance certificate|disclosure under regulation|declaration of nav|book closure|record date|trading approval|intimation of meeting)\b/i.test(t)
+ const routine=notice&&!urgent&&!decision&&!funding
+ const broad=/\b(?:inflation|gdp|monetary policy|rate (?:cut|hike)|interest rates?|tariffs?|sanctions?|fiscal deficit|union budget|central bank|federal reserve|rbi|sebi|currency|rupee|crude oil|brent|nifty|sensex|nasdaq|treasury yields?)\b/i.test(t)
+ const results=/\b(?:earnings|profits?|losses|sales|revenues?|financial results|guidance|credit rating|margin[s]?|exports?|imports?|production|funding|stake sale|stake in|ceo resign\w*)\b/i.test(t)
+ const commentary=/\b(?:stocks? to buy|why you should|how to|top picks|should you|price target|multibagger|explained|preview|what to expect)\b/i.test(t)
+ const impact=routine?0:urgent||funding||decision?30:broad||results?25:10
+ const reach=broad||urgent?25:funding||decision||results?20:5
+ const evidence=Number(tier)===1?20:Number(tier)===2?17:14
+ const detail=commentary?0:/\d|₹|\$|%/.test(t)?15:10
+ const freshness=age<=7200000?10:age<=86400000?5:0
+ const score=impact+reach+evidence+detail+freshness
+ const main=!routine&&(urgent||!commentary&&(funding||score>=70))
+ return {main,routine,debt,funding,urgent,score,reason:urgent?'Risk & policy':debt?'Debt financing':funding?'Capital raising':decision?'Corporate decision':routine?'Routine filing':broad?'Market conditions':results?'Business performance':'Other'}
 }
