@@ -54,3 +54,24 @@ test('current view groups cross-format and publisher variants without hiding sav
  assert.equal(presentEdition({stories},{}).stories.length,3)
  assert.equal(presentEdition({stories}).stories.length,6)
 })
+import {financial,priority,checkedBrief,sector} from '../worker/brief.js'
+test('relevance independent of trust and analysis availability',()=>{
+ for(const tier of [1,2,3]){
+  for(const title of ['Team wins cricket final','Actor visits temple','Election campaign begins'])assert.equal(financial({title,tier}),false)
+  for(const title of ['Corporate bond yields rise','Refinery cuts oil production','Cricket broadcast rights lift revenue'])assert.equal(financial({title,tier}),true)
+ }
+})
+test('routine and critical filings have different importance',()=>{
+ assert.equal(priority('Trading Window-XBRL')[1],'Low')
+ assert.equal(priority('Bank declares insolvency')[1],'Critical')
+ assert.equal(sector('New bank deposits'),'Banking')
+ assert.match(checkedBrief('Sterling and Wilson bags Rs 2,520 cr orders')[0],/2,520/)
+})
+import {indexReport} from '../worker/market.js'
+test('separate market reports show tracked sectors and delayed observations',()=>{
+ for(const [hour,kind] of [['03','pre'],['06','intraday'],['10','close']]){
+ const timestamp='2026-06-19T'+hour+':15:00Z'
+ const r=indexReport({timestamp,data:['NIFTY 50','NIFTY IT','NIFTY BANK','INDIA VIX'].map((index,i)=>({index,last:300,percentChange:i-1.5}))},Date.parse(timestamp)+1800000)
+ assert.equal(r.kind,kind);assert.match(r.analysis[0][1],/1 rose and 1 fell/);assert.match(r.limitations.at(-1),/Delayed/);assert.equal(r.analysis.length,2)
+ }
+})
