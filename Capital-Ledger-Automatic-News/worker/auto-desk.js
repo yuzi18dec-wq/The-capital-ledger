@@ -1,4 +1,4 @@
-import {brief,alias,directory,offTopic} from './brief.js'
+import {checkedBrief,financial,priority,sector,alias,directory,offTopic} from './brief.js'
 import {LedgerEvents} from './events.js'
 import {calendar,localStamp,indianAuthority,officialFields} from './dates.js';
 import {collectMarket} from './market.js';
@@ -250,11 +250,13 @@ function makeStory(a,now,confirm){
  const time=a.releaseDay?d+' (time undisclosed)':iso(a.time)
  const title=a.title.slice(0,900)
  const tag=identity(rule,title,d)
- const rank=a.tier===1?95:a.tier===2?85:75
- const [summary,impact]=brief(title,clean(a.description),clean(a.feedDescription))
+ const [rank,importance]=priority(title)
+ const [summary,impact]=checkedBrief(title,clean(a.description),clean(a.feedDescription))
  const fields=[rule[1]+' · '+dateTag(d)+' · '+label,'event='+tag,'tier='+a.tier,'rank='+rank,'discovered='+a.queuedAt,'checked='+now,a.releaseDay?'dayOnly='+d:'published='+a.time]
  const modified=Math.max(a.modified||0,...(a.timestampEvidence||[]).filter(x=>/modified|updated/i.test(x.kind)&&Number.isFinite(x.time)).map(x=>x.time))
  if(a.time&&modified>=a.time&&modified<=now)fields.push('modified='+modified)
+ fields.push('importance='+importance)
+ const industry=sector(title);if(industry)fields.push('sector='+industry)
  if(a.company)fields.push('company='+clean(a.company).replace(/[|=]/g,' ').slice(0,80))
  return [rule[0],fields.join(' | '),title,summary,impact+(confirm?' Independent report '+confirm.url:''),label+' · '+host(a.url)+' · '+dateTag(d)+' · '+basis+' · '+time,a.url]
 }
@@ -472,6 +474,19 @@ async function cycle(env,ctx,now,expires){
  ready.sort((a,b)=>(b.time||0)-(a.time||0)||a.tier-b.tier)
  status.candidates=all.length
  status.health=health
+ status.linkCheck=prev?.linkCheck
+ const probe=ready.find(a=>!a.pageMatched&&!a.listing&&a.feed)
+ if(probe&&budget.remaining>=3&&env.V10_EXECUTOR==='worker'){
+  const result={at:iso(now),url:probe.url}
+  try{
+   const {response}=await fetchSafe(probe.url,budget)
+   result.http=response.status
+   result.type=response.headers.get('content-type')?.split(';')[0]||'unknown'
+   result.mismatch=/\.(pdf|xml|zip)($|\?)/i.test(probe.url)&&result.type==='text/html'
+   await response.body?.cancel()
+  }catch(e){result.error=reason(e)}
+  status.linkCheck=result
+ }
  status.fetches=12-budget.remaining
  status.coverage={total:feeds.length,lastChecked:{...prev?.coverage?.lastChecked}}
  for(const s of status.sources)status.coverage.lastChecked[s.name]=s.at
@@ -489,16 +504,24 @@ async function cycle(env,ctx,now,expires){
    links.add(s[6]+'|'+dateOf(s)+'|'+norm(s[2]))
   }
   const aliases=new Set(rows.map(alias).filter(Boolean))
-  const fresh=[],accepted=[]
+  const fresh=[],accepted=[],clusters=new Map()
+  for(const candidate of ready){
+   if(!financial(candidate))continue
+   const id=newsKey(candidate.title,dateTag(candidate.releaseDay||ist(candidate.time)))
+   if(!clusters.has(id))clusters.set(id,new Set())
+   clusters.get(id).add(candidate.url)
+  }
   for(const a of ready){
    if(a.confirm&&rows.some(s=>s[6]===a.confirm.url||s[6]===a.url)){bump(record.rejections,'Duplicate');continue}
    const mark=()=>{committedCache[keyOf(a)]={until:now+WINDOW,signature:fingerprint(a)}}
-   if(a.tier!==1&&offTopic(a.title)){mark();bump(record.rejections,'Off topic');continue}
+   if(!financial(a)){mark();bump(record.rejections,'Off topic');continue}
    if(directory(a.url)&&!a.listing){mark();bump(record.rejections,'Directory without listing');continue}
    const day=a.releaseDay||ist(a.time)
    const titleKey=newsKey(a.title.slice(0,900),dateTag(day).toLowerCase())
    if(titles.has(titleKey)){mark();bump(record.rejections,'Duplicate');continue}
    const s=makeStory(a,now,a.confirm)
+   const supporting=[...(clusters.get(titleKey)||[])].find(u=>url(u)&&!directory(u)&&publisher(u)!==publisher(a.url)&&u.length<600)
+   if(supporting&&!a.confirm&&s[4].length<1300)s[4]+=' Also reported by '+host(supporting)+' '+supporting
    if(!valid(s)){bump(record.rejections,'Invalid story format');continue}
    const k=newsKey(s[2],dateOf(s)),event=meta(s).event,link=s[6]+'|'+dateOf(s)+'|'+norm(s[2])
    if(aliases.has(alias(s))||published.find(s)||events.has(event)||titles.has(k)||links.has(link)||a.confirm&&fresh.some(x=>x[6]===a.confirm.url)){
@@ -513,11 +536,11 @@ async function cycle(env,ctx,now,expires){
    if(alias(s))aliases.add(alias(s))
    published.add(s);titles.add(k);events.add(event);links.add(link);fresh.push(s)
    accepted.push({url:a.url,tier:a.tier,source:a.label,time:a.time,day:a.releaseDay,firstSeen:a.queuedAt,
-    checkedAt:now,timestamps:a.timestampEvidence?.slice(0,8),confirmation:a.confirm?.url})
+    checkedAt:now,timestamps:a.timestampEvidence?.slice(0,8),confirmation:a.confirm?.url,supporting})
   }
   const staged=fresh.length?await stageEdition({...tx,v10:true},fresh,true):{added:[],notifications:[]}
   if(staged.added.length!==fresh.length)throw Error('Edition consistency failure')
-  record.quality={sample:fresh.length,headlineOnly:fresh.filter(s=>s[3].includes('Headline only')).length,unknownImpact:fresh.filter(s=>s[4].includes('does not establish')).length,directoryOnly:fresh.filter(s=>directory(s[6])).length}
+  record.quality={sample:fresh.length,headlineOnly:fresh.filter(s=>s[3].includes('Headline only')).length,unknownImpact:fresh.filter(s=>/does not establish|Market impact: Unclear/.test(s[4])).length,directoryOnly:fresh.filter(s=>directory(s[6])).length}
   record.accepted=accepted;record.newStories=fresh.length;record.deferredCandidates=carry.length
   record.state=(record.errors.length||!['Reported','Already claimed'].includes(record.tavily?.state)||Object.keys(health).length||Object.values(record.market).some(x=>!x.ok)?'Degraded':'Checked')+' · '+fresh.length+' published · '+waiting.length+' awaiting corroboration'
   const hourly=prev?.hour===hour?structuredClone(prev.hourly):{published:0,attempts:0,batches:0,rejections:{},pageRequests:0}
@@ -526,6 +549,14 @@ async function cycle(env,ctx,now,expires){
   hourly.remaining=carry.length+waiting.length
   hourly.rejected=Object.values(hourly.rejections).reduce((a,b)=>a+b,0)
   record.hourly=hourly
+  const date=ist(now),daily=prev?.daily?.date===date?{...prev.daily}:{date}
+  const totals={...record.quality,offTopic:record.rejections['Off topic']||0,duplicates:record.rejections.Duplicate||0,
+   review:fresh.filter(s=>s[4].includes('figures need review')).length,
+   probes:Number(record.linkCheck?.at===iso(now)),linkWarnings:Number(record.linkCheck?.at===iso(now)&&!!(record.linkCheck.error||record.linkCheck.mismatch))}
+  for(const [key,n] of Object.entries(totals))daily[key]=(daily[key]||0)+n
+  record.daily=daily
+  record.coverage.overdue=feeds.map(f=>f[0]).filter(k=>!(Date.parse(record.coverage.lastChecked[k])>now-2*HOUR))
+  await tx.BUCKET.put('v102-quality/'+date,JSON.stringify(daily))
   await tx.BUCKET.put(STATE,JSON.stringify({pending:carry,health,cache:committedCache,evidence:waiting,cursor:(cursor+2)%feeds.length}))
   await tx.BUCKET.put(STATUS,JSON.stringify(record))
   if(accepted.length)await tx.BUCKET.put('v10-publications/'+now+'-'+crypto.randomUUID(),JSON.stringify(accepted))
