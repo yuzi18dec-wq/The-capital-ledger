@@ -126,6 +126,7 @@ export function brief(title,...details){
   else if(/^stock market live:/i.test(title))summary=title.replace(/^stock market live:\s*/i,'').replace(/;/g,'.')+'.'
  }
  if(!summary&&filing&&/^press release$/i.test(subject))summary='The company issued a press release. The feed did not include its contents.'
+ if(!summary)summary=moveSummary(title)
  if(!summary)summary=filing?'The company filed “'+subject.replace(/-XBRL$/i,'')+'”. No further details were provided.':'Headline only. No further details were provided.'
  if(!impact&&detail){
   const effect=detail.split(/(?<=[.!?])\s+/).find(x=>/\b(?:could|may|would|expected to|likely to|will) (?:raise|reduce|lower|increase|boost|cut|lift|weigh on|improve|hurt|support|expand|erode|hit)\b/i.test(x)&&/\b(?:revenue|earnings|costs?|margins?|demand|supply|debt|rates?|prices?|sales|capacity|profit|exports?|output)\b/i.test(x))
@@ -144,6 +145,8 @@ export function brief(title,...details){
   else if(/shareholders meeting|board meeting/i.test(title))explain('The outcome may affect which proposals proceed.','A meeting notice alone does not confirm approval.')
   else if(/shares? (?:jump|rise|surge|gain|fall|drop|sink|crash|up|down)/i.test(title))explain('The reported move changes the market value of existing holdings.','The price move alone cannot establish a change in earnings.')
  }
+ const relative=text.match(/\b(\d+(?:\.\d+)?)%\s+of\s+(?:the\s+)?(?:company['’]s\s+)?(?:last (?:year['’]s|fiscal year['’]s) |annual |FY\d{2,4} )(?:revenue|turnover|sales)\b/i)
+ if(relative&&/order win|wins? .*contract|secures? .*order/i.test(title))explain('The reported comparison is '+relative[0]+'. Delivery timing determines when sales are booked.','Order value is not profit. Costs and execution affect margins.')
  if(!impact)impact='The report does not establish a direct market effect.'
  if(!risk)risk=filing?'The filing gives no estimate of financial exposure.':'No specific risk was reported.'
  if(summary)summary=summary[0].toUpperCase()+summary.slice(1)
@@ -166,6 +169,7 @@ export function presentEdition(data,cache={}){
  }).map(s=>{
   if(Array.isArray(s)&&directory(s[6])&&!s[5].includes('Directory only'))s=[...s.slice(0,5),s[5]+' · Directory only',...s.slice(6)]
   if(!Array.isArray(s)||!s[1]?.includes(' | tier='))return s
+  if(s[3].startsWith('Summary: Headline only')&&moveSummary(s[2]))s=[...s.slice(0,3),'Summary: '+moveSummary(s[2]),...s.slice(4)]
   if(s[4].includes('\nRisk: ')){
    if(/^(?:Market impact: Unclear|Market impact: Only new shares)/.test(s[4])&&/\b(?:cyber ?fraud|cyberattack|bank fraud|siphoning|data breach|(?:begin|start|commence|begins|starts|commences) (?:commercial )?production|ipo\b.*\b(?:blueprint|lessons?|case study))\b/i.test(s[2])){
     const impact=checkedBrief(s[2],s[3].replace(/^Summary: /,''))[1]
@@ -241,8 +245,9 @@ export function editorial(title, tier=2, age=0){
  const funding=debt||/\braise[sd]? (?:₹|\$)\s*\d/i.test(t)||/\b(?:fund ?raising|capital raising|rights issue|preferential issue|qualified institutional placement|qip|raises? (?:rs|usd)|ipo|drhp|rhp)\b/i.test(t)
  const urgent=/\b(?:defaults?|insolvency|bankruptcy|fraud|repo rate|profit warning|trading suspension|moratorium|auditor resign\w*|downgrad\w*)\b/i.test(t)
  const decision=/\b(?:acqui[rs]\w*|divest\w*|merger|demerger|takeover|buybacks?|stock split|bonus issue|capex|capital expenditure|capacity expansion|order win|wins? (?:a |an )?.{0,35}(?:contract|order)|penalt(?:y|ies)|restructuring|dividend (?:declared|approved)|declares? .{0,25}dividend)\b/i.test(t)
- const notice=/\b(?:reply to clarification|clarification sought|trading window|window closure|investor (?:meet\w*|call|presentation)|analysts? (?:meet\w*|call)|conference call|earnings (?:call|concall)|concall|audio recording|transcripts?|agm|egm|annual general meeting|extraordinary general meeting|shareholders?['’]? meet\w*|board meeting|meeting of (?:the )?(?:board|shareholders)|postal ballot|scrutinizer|voting results?|newspaper|loss of share|duplicate share|compliance certificate|disclosure under regulation|declaration of nav|book closure|record date|trading approval|intimation of meeting)\b/i.test(t)
- const routine=notice&&!urgent&&!decision&&!funding
+ const notice=/\b(?:clarification(?:s)? (?:on |of |regarding )?(?:the )?(?:unaudited |audited )?financial results|declaration of (?:mf |mutual fund )?nav|credit ratings?|rating reaffirm\w*|reply to clarification|clarification sought|trading window|window closure|investor (?:meet\w*|call|presentation)|analysts? (?:meet\w*|call)|conference call|earnings (?:call|concall)|concall|audio recording|transcripts?|agm|egm|annual general meeting|extraordinary general meeting|shareholders?['’]? meet\w*|board meeting|meeting of (?:the )?(?:board|shareholders)|postal ballot|scrutinizer|voting results?|newspaper|loss of share|duplicate share|compliance certificate|disclosure under regulation|declaration of nav|book closure|record date|trading approval|intimation of meeting)\b/i.test(t)
+ const correction=/\b(?:upgrade[sd]?|upward revision|restatement|restated|material correction|revised (?:net )?profit|material misstatement|rating cut|rating lowered)\b/i.test(t)
+ const routine=notice&&!correction&&!urgent&&!decision&&!funding
  const broad=/\b(?:inflation|gdp|monetary policy|rate (?:cut|hike)|interest rates?|tariffs?|sanctions?|fiscal deficit|union budget|central bank|federal reserve|rbi|sebi|currency|rupee|crude oil|brent|nifty|sensex|nasdaq|treasury yields?)\b/i.test(t)
  const results=/\b(?:earnings|profits?|losses|sales|revenues?|financial results|guidance|credit rating|margin[s]?|exports?|imports?|production|funding|stake sale|stake in|ceo resign\w*)\b/i.test(t)
  const commentary=/\b(?:stocks? to buy|why you should|how to|top picks|should you|price target|multibagger|explained|preview|what to expect|blueprint|case study|lessons from)\b/i.test(t)
@@ -252,6 +257,15 @@ export function editorial(title, tier=2, age=0){
  const detail=commentary?0:/\d|₹|\$|%/.test(t)?15:10
  const freshness=age<=7200000?10:age<=86400000?5:0
  const score=impact+reach+evidence+detail+freshness
- const main=!routine&&(urgent||!commentary&&(funding||score>=70))
+ const main=!routine&&(correction||urgent||!commentary&&(funding||score>=70))
  return {main,routine,debt,funding,urgent,score,reason:urgent?'Risk & policy':debt?'Debt financing':funding?'Capital raising':decision?'Corporate decision':routine?'Routine filing':broad?'Market conditions':results?'Business performance':'Other'}
+}
+
+export function moveSummary(t){
+ const move=t.match(/\b(jumps?|gains?|surges?|rallies|rises?|drops?|falls?|slumps?|slides?|plunges?)\s+(?:by\s+)?(\d+(?:\.\d+)?%)/i)
+ if(!move||/could|may |might |potential|target of|forecast|expected to|up to |would |can |will /i.test(t))return ''
+ const streak=t.match(/(?:snapped|ends?|breaks?) (?:a )?(\d+)[ -]day (losing|winning) streak/i)
+ const entity=t.split(move[0])[0].replace(/^why\s+/i,'').split(/\b(?:snapped|ends?|breaks?|after|as|on)\b/i)[0].replace(/[, :\-]+$/,'').trim()
+ const subject=entity&&entity.length<68?entity[0].toUpperCase()+entity.slice(1):'The stock'
+ return subject+(/^(drop|fall|slump|slide|plunge)/i.test(move[1])?' fell ':' rose ')+move[2]+(streak?', ending a '+streak[1]+'-day '+streak[2]+' streak':'')+(/despite sensex, nifty fall/i.test(t)?' even as the Sensex and Nifty fell':'')+'. The headline does not confirm the cause.'
 }
