@@ -281,3 +281,16 @@ test('Same run, next run, cross-source and new Worker instance publish only one 
  for(const key of ['telegram-queue.json','notifications-v1.json'])assert.equal((await get(key)).length,1)
  assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM ledger_documents WHERE key LIKE 'v10-publications/%'").get().n,1)
 })
+
+test('production syndication pairs preserve revisions and dated operations',()=>{
+ const index=new LedgerEvents()
+ let id=0
+ const add=t=>index.add(['Companies','20 Dec 2026 | event=test-'+(++id),t,'','','','https://example.org/story/'+id])
+ assert.equal(add('PSU disinvestment hits 8-year high at ₹60,262 crore, IDBI Bank sale leads'),true)
+ assert.equal(add('PSU disinvestment hits 8-year high at Rs 60,262 crore; IDBI Bank sale emerges marquee deal - The Economic Times'),false)
+ assert.equal(add('PSU disinvestment hits 8-year high at ₹60,263 crore, IDBI Bank sale leads'),true)
+ assert.equal(add('IGI eyes more acquisitions after AGL deal, raises FY27 guidance'),true)
+ assert.equal(add('International Gemological Institute acquisitions: IGI eyes more acquisitions after AGL deal, raises FY27 guidance - The Economic Times'),false)
+ assert.equal(add('Money Market Operations as on December 11, 2026'),true)
+ assert.equal(add('Money Market Operations as on December 12, 2026'),true)
+})
