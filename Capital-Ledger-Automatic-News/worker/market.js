@@ -39,6 +39,14 @@ export function indexReport(data,now){
   summary:'NSE reported a '+n[4]+'% change in the NIFTY 50. '+(sectors.length>1?sectors[0][1]+' led the tracked sectors at '+sectors[0][4]+'%. '+sectors.at(-1)[1]+' was weakest at '+sectors.at(-1)[4]+'%.':''),
   metrics,sources:[source('indices')],analysis:[],drivers:[],watch:[],
   limitations:['Exchange snapshot at the stated time. A post-session reading may precede final settlement.']}
+ if(sectors.length>=2){
+  const up=sectors.filter(x=>x[4]>0).length,down=sectors.filter(x=>x[4]<0).length
+  report.analysis.push(['Sector breadth',up+' rose and '+down+' fell among '+sectors.length+' tracked sector indices. The gap between the strongest and weakest was '+(sectors[0][4]-sectors.at(-1)[4]).toFixed(2)+' percentage points.'])
+  report.watch.push('Watch whether '+sectors[0][1]+' maintains its lead over '+sectors.at(-1)[1]+'.')
+ }
+ const v=metrics.find(x=>x[1]==='INDIA VIX')
+ if(v)report.analysis.push(['Volatility','India VIX changed '+v[4]+'% while NIFTY 50 changed '+n[4]+'%. VIX measures expected volatility, not price direction.'])
+ if(now-time>900000)report.limitations.push('Delayed snapshot. The exchange timestamp is more than 15 minutes old.')
  return reportValid(report)?report:null
 }
 export function flowPair(rows,now){
