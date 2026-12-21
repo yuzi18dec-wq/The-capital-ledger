@@ -19,6 +19,7 @@ crons = ["*/5 * * * *"]
 binding = "AI"
 # Automatic research desk
 [observability]
+redact_query_string = true
 enabled = true
 [observability.logs]
 enabled = true

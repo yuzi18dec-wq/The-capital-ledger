@@ -1,3 +1,4 @@
+import {brief} from './brief.js'
 import {LedgerEvents} from './events.js'
 import {calendar,localStamp,indianAuthority,officialFields} from './dates.js';
 import {collectMarket} from './market.js';
@@ -248,12 +249,10 @@ function makeStory(a,now,confirm){
  const title=a.title.slice(0,900)
  const tag=identity(rule,title,d)
  const rank=a.tier===1?95:a.tier===2?85:75
- const detail=clean(a.description||a.feedDescription).split(/(?<=[.!?])\s/)[0]
- const summary=detail&&detail!==title&&detail.split(/\s+/).length<=20&&detail.length<=250?' · '+detail:''
+ const [summary,impact]=brief(title,clean(a.description),clean(a.feedDescription))
  const fields=[rule[1]+' · '+dateTag(d)+' · '+label,'event='+tag,'tier='+a.tier,'rank='+rank,'discovered='+a.queuedAt,'checked='+now,a.releaseDay?'dayOnly='+d:'published='+a.time]
  if(a.company)fields.push('company='+clean(a.company).replace(/[|=]/g,' ').slice(0,80))
- const impact=rule[3]+(confirm?' Independent report '+confirm.url:'')
- return [rule[0],fields.join(' | '),title,'Summary: '+basis+' · '+time+summary,'Market impact: '+impact,label+' · '+host(a.url)+' · '+dateTag(d),a.url]
+ return [rule[0],fields.join(' | '),title,summary,impact+(confirm?' Independent report '+confirm.url:''),label+' · '+host(a.url)+' · '+dateTag(d)+' · '+basis+' · '+time,a.url]
 }
 function assess(a,now){
  if(a.feedConflict||a.dateConflict)return 'Conflicting dates'
