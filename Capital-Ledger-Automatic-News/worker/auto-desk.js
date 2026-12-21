@@ -528,9 +528,9 @@ async function cycle(env,ctx,now,expires){
   const ids=new Set(stored?.stories.map(s=>meta(s).event))
   if(!outcome.staged.added.every(s=>ids.has(meta(s).event)))throw Error('Post-commit edition readback failed')
  }
- if(outcome.staged.notifications.length){
+ {
   const task=sendPush(env,outcome.staged.notifications).then(result=>
-   env.BUCKET.put('v10-push.json',JSON.stringify({at:iso(now),...result}))
+   (outcome.staged.notifications.length||result.matched||result.waiting||result.expired||result.failed)?env.BUCKET.put('v10-push.json',JSON.stringify({at:iso(now),...result})):null
   ).catch(async e=>{
    console.error('Push delivery failure',e.name)
    await env.BUCKET.put('v10-push.json',JSON.stringify({at:iso(now),error:e.name}))
