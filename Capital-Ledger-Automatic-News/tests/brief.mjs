@@ -31,3 +31,11 @@ test('cached context requires matching URL, headline and original timestamp',()=
  const view=time=>presentEdition({stories:[row]},{url:{signature:JSON.stringify(['Publisher',true,row[2],time,[],'The factory will make 500 units per month.'])}}).stories[0][3]
  assert.match(view(123),/500 units/);assert.doesNotMatch(view(124),/500 units/)
 })
+test('NAV disclosure takes priority over index name on both live and existing stories',()=>{
+ const title='Sample Nifty 10 yr Benchmark G-Sec ETF — Declaration of NAV'
+ const raw='The Net Asset Value per unit as on December 18, 2026 is Rs. 263.9951.'
+ const pair=brief(title,raw)
+ assert.match(pair[0],/₹263\.9951 per unit on December 18, 2026/);assert.match(pair[1],/premium or discount/)
+ const row=['Companies','Event | tier=1',title,'Summary: '+raw,'Market impact: Index breadth','source','url']
+ assert.deepEqual(presentEdition({stories:[row]}).stories[0].slice(3,5),pair)
+})
