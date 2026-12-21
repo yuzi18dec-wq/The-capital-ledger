@@ -1,3 +1,4 @@
+import {editorial} from './brief.js'
 // Only application assets are public. The offline reader contains no user content.
 const assets=new Set(['/manifest.webmanifest','/ledger-sw.js','/ledger-icon.svg','/ledger-icon-192.png','/ledger-icon-512.png'])
 async function vault(password,edition,storage=localStorage){
@@ -92,15 +93,16 @@ const appSource=String.raw`function app(vault){
 }
 `
 export function decorate(page){
+ page=page.replace('function route11(',()=>editorial.toString()+'\nfunction route11(')
  const desks='<nav id="deskStrip" aria-label="Main desks"></nav>'
  if(page.includes(desks)&&page.includes('<div class="headerlinks">'))page=page.replace(desks,'').replace('<div class="headerlinks">',desks+'<div class="headerlinks">')
- return page.replace(/<div class="kicker">HOURLY EDITION[^<]*<\/div>/,'').replace('Signed in as ', 'V10 · Signed in as ').replace('V9.5','V10').replace('<div id="tools95"></div>', '<div class="readerTools"><div id="tools95"></div><button id="install96">Install app</button></div><p id="offline96" hidden>Offline · Previously loaded news may be outdated.</p>').replace('</body>',()=>`
+ return page.replace(/<div class="kicker">HOURLY EDITION[^<]*<\/div>/,'').replace('Signed in as ', 'V11 · Signed in as ').replace('V9.5','V11').replace('<div id="tools95"></div>', '<div class="readerTools"><div id="tools95"></div><button id="install96">Install app</button></div><p id="offline96" hidden>Offline · Previously loaded news may be outdated.</p>').replace('</body>',()=>`
 <style>#install96,#app96 button{background:#13644e;color:white;border:none;border-radius:8px;font:600 14px system-ui;padding:10px 14px}#install96{margin:8px 0}#app96{color:var(--ink);background:var(--paper);border:1px solid var(--line);border-radius:16px;width:min(480px,92vw);max-height:88vh;padding:22px}#app96::backdrop{background:#091c20aa}#app96 input{display:block;width:100%;padding:12px;margin:10px 0;font-size:16px}#app96 button{margin:4px 0}#close96{float:right}#msg96{font-weight:600}</style>
 <style>
 :root{--bg:#f5f6f8;--paper:#fff;--ink:#181c20;--muted:#59616a;--green:#00694f;--soft:#e3f4ec;--line:#dfe3e7;--subtle:#edf0f2;--rail:#e6e9ec;--lift:0 2px 5px #1423300b,0 9px 28px #14233005}
 :root[data-theme=dark]{--bg:#101113;--paper:#1c1e21;--ink:#f3f4f5;--muted:#b3bac3;--green:#70e1b6;--soft:#19372e;--line:#36393e;--subtle:#24262a;--rail:#303338;--lift:0 2px 8px #0002}
 body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif;letter-spacing:-.012em;background:var(--bg)}
-body>header{position:relative;background:var(--paper);border-bottom:1px solid var(--line);padding:14px max(24px,calc((100% - 1024px)/2));display:grid;grid-template-columns:1fr auto 1fr;align-items:center;gap:16px;color:var(--ink)}
+body>header{position:relative;background:var(--paper);border-bottom:1px solid var(--line);padding:14px max(24px,calc((100% - 1024px)/2));display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:16px;color:var(--ink)}
 header .brandwrap{gap:11px;min-width:0}
 header .brand{font:680 20px/1.14 system-ui;letter-spacing:-.8px;color:var(--ink)}
 header .sub{display:none}
@@ -177,6 +179,9 @@ body :is(button,a,summary,select,input):focus-visible{outline:3px solid var(--gr
 @media(max-height:690px){#bar95{position:static}}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}}
 @media(prefers-reduced-transparency:reduce){#bar95{background:var(--bg);backdrop-filter:none}}
+#deskStrip{grid-column:1/-1;grid-row:2;width:100%;max-width:100%;box-sizing:border-box;overflow-x:auto;justify-content:flex-start}
+#deskStrip button{flex:1 0 auto;min-width:max-content}
+#cards a{overflow-wrap:anywhere}
 </style>
 <dialog id="app96" aria-label="App settings"><button id="close96">Close</button><h2>The Capital Ledger</h2><p id="guide96"></p><button id="native96" hidden>Install now</button>
 <h3>Offline edition</h3><p>Save the current news edition on a personal device. Use a separate passphrase of at least 12 characters. It cannot be recovered. One encrypted copy per browser remains until replaced, deleted or signed out here. Account suspension cannot remotely erase it.</p>
@@ -198,7 +203,7 @@ export async function appAsset(req,core,env,ctx){
    event.respondWith(fetch(req).catch(()=>new Response(${JSON.stringify(reader)},{headers:{'Content-Type':'text/html;charset=utf-8','Cache-Control':'no-store','X-Frame-Options':'DENY'}})))
   })`
  }else if(path==='/manifest.webmanifest'){
-  body=JSON.stringify({...await res.json(),id:'/',lang:'en',description:'Financial news, market reports and personal watchlists',categories:['finance','news']})
+  body=JSON.stringify({...await res.json(),id:'/',lang:'en',description:'Financial news, movers and personal watchlists',categories:['finance','news']})
  }
  return new Response(req.method==='HEAD'?null:body,{status:res.status,headers})
 }
