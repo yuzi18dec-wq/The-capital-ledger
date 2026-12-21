@@ -108,8 +108,8 @@ async function admin(req,env){
  if(password)return page('Account credentials',`<p>Shown once. Share privately; do not post publicly.</p><section><p>Username: <code>${esc(username)}</code></p><p>Password: <code>${esc(password)}</code></p></section><a href="/admin">Done</a>`);
  return redirect('/admin');
 }
-const viewGet=new Set(['/','/api/independent/status','/api/edition','/api/archive','/api/intelligence','/api/market-reports','/api/saved','/api/preferences','/api/notifications','/api/push/key','/ledger-sw.js','/ledger-icon.svg','/ledger-icon-192.png','/ledger-icon-512.png','/manifest.webmanifest']);
-const viewPost=new Set(['/api/saved','/api/preferences','/api/notifications/read','/api/push/subscribe','/api/push/unsubscribe','/api/push/test','/api/push/status','/api/push/receipt']);
+const viewGet=new Set(['/api/briefing-reads','/','/api/independent/status','/api/edition','/api/archive','/api/intelligence','/api/market-reports','/api/saved','/api/preferences','/api/notifications','/api/push/key','/ledger-sw.js','/ledger-icon.svg','/ledger-icon-192.png','/ledger-icon-512.png','/manifest.webmanifest']);
+const viewPost=new Set(['/api/briefing-reads','/api/saved','/api/preferences','/api/notifications/read','/api/push/subscribe','/api/push/unsubscribe','/api/push/test','/api/push/status','/api/push/receipt']);
 export async function guard(req,env){
  const u=new URL(req.url);
  if(!ready(env))return {response:deny(503)};
