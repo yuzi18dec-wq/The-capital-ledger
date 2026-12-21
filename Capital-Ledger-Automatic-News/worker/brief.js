@@ -122,6 +122,16 @@ export function brief(title,...details){
     summary=detail.slice(0,-effect.length).trim()
   }
  }
+ if(!impact){
+  if(/esop|stock options/i.test(title))explain('Option grants can help retain staff.','Exercised options may dilute current shareholders.')
+  else if(/record date/i.test(title))explain('The date determines which holders qualify for the corporate action.','Buying too late can leave investors ineligible.')
+  else if(/fund raising|fundraising/i.test(title))explain('New funding could improve cash availability.','Debt adds interest costs. New equity can dilute ownership.')
+  else if(/resignation|change in director|cessation|appointment/i.test(title))explain('A leadership change may affect who oversees company decisions.','A slow handover could delay decisions.')
+  else if(/insolvency|bankruptcy/i.test(title))explain('Creditors may have to accept less than they are owed.','Shareholders may recover little after creditors are paid.')
+  else if(/analysts?\/institutional|investor meet/i.test(title))explain('The meeting may clarify management expectations.','A meeting notice alone gives no new guidance.')
+  else if(/shareholders meeting|board meeting/i.test(title))explain('The outcome may affect which proposals proceed.','A meeting notice alone does not confirm approval.')
+  else if(/shares? (?:jump|rise|surge|gain|fall|drop|sink|crash|up|down)/i.test(title))explain('The reported move changes the market value of existing holdings.','The price move alone cannot establish a change in earnings.')
+ }
  if(!impact)impact='The report does not establish a direct market effect.'
  if(!risk)risk=filing?'The filing gives no estimate of financial exposure.':'No specific risk was reported.'
  if(summary)summary=summary[0].toUpperCase()+summary.slice(1)
@@ -173,4 +183,35 @@ export function presentEdition(data,cache={}){
   const [summary,impact]=brief(s[2],original,detail)
   return [...s.slice(0,3),summary,impact+(s[4].match(/ Independent report https:\/\/\S+$/)?.[0]||''),...s.slice(5)]
  })}
+}
+
+// Source trust and economic relevance are independent.
+export function financial(a){
+ const t=a.title,body=[t,a.description,a.feedDescription].filter(Boolean).join(' ')
+ if(/\b(?:football|cricket|film|actor|actress|celebrity|temple|wedding|sports|olympics?)\b/i.test(t)&&!/\b(?:revenue|earnings|sponsorship|broadcast rights|investments?|tax|sales|profits?|ipo|stock price|share price|acquisition|market cap)\b/i.test(body))return false
+ if(offTopic(t)&&!/\b(?:earnings|funding|revenue|sponsorship|broadcast rights|share price|acquisition|financial results)\b/i.test(body))return false
+ if(a.tier===1&&/^(NSE|BSE)\b/i.test(a.label)&&/\/(?:corporate|xml-data\/corpfiling|companies-listing)\//i.test(a.url))return true
+ return /\b(?:stocks?|shares? (?:jump|gain|climb|rally|fall|surge|rise|drop|sink|crash|up|down|price|buyback|issue|trade|worth|slip)|equities|nifty|sensex|nasdaq|wall street|s&p 500|ipo|drhp|qip|etfs?|nav|mutual funds?|earnings|profits?|revenue|ebitda|financials?|dividends?|buybacks?|investments?|invests?|fundraising|funding|capex|contracts?|order book|bags? .{0,45}orders?|mergers?|acqui(?:re[sd]?|sitions?)|takeover|stake|valuation|banking|banks?|loans?|deposits?|credit|debt|bonds?|treasur(?:y|ies)|yields?|inflation|cpi|gdp|fiscal|budget|tax(?:es)?|tariffs?|exports?|imports?|trade deals?|monetary|policy rates?|repo|rate (?:cut|hike)|interest rates?|forex|currency|rupee|dollar|oil|brent|gold prices?|commodities|bitcoin|crypto|insolvency|bankruptcy|sebi|rbi|fomc|unemployment|payrolls|industrial output|trade deficit|economy|capex|merchandise trade|exports?|sanctions|freight rates|gas prices|fuel prices|shipping costs|food prices|mortgages?|factory orders|housing sales|real estate|electricity prices|power tariffs|financial stability|central bank|federal reserve|ecb|currency intervention|retail sales|supply chain|production cuts?|factory output|market cap|capital markets?|audit(?:or)?s?|ceo resigns|board meeting|securities|exchange filing)\b/i.test(body)
+}
+export function priority(t){
+ if(/\b(?:defaults?|insolvency|bankruptcy|fraud|repo rate|emergency rate|profit warning|trading suspension)\b/i.test(t))return [99,'Critical']
+ if(/trading window|newspaper publication|declaration of nav|investor meet/i.test(t))return [65,'Low']
+ if(/earnings|profit|financial results|merger|acqui[rs]|capex|capacity addition|takeover|credit rating|orders?\b|rate cut|rate hike|inflation|gdp|capital expenditure/i.test(t))return [94,'High']
+ return [85,'Medium']
+}
+export function sector(t){
+ for(const [re,label] of [[/\b(?:bank|nbfc|banking|banks|lender)\b/i,'Banking'],[/airlines?|aviation|airways/i,'Aviation'],[/pharma|biotech|drugmaker/i,'Healthcare'],[/steel|aluminium|mining/i,'Metals'],[/crude|petroleum|natural gas|oil prices/i,'Energy'],[/semiconductors?|software|chipmaker/i,'Technology'],[/automakers?|electric vehicles?|motors/i,'Automobiles']])if(re.test(t))return label
+}
+export function checkedBrief(title,...details){
+ const pair=brief(title,...details)
+ if(pair[1].includes('does not establish')){
+  const fact=pair[0].slice(9)
+  const subject=title.split(' — ').at(-1).replace(/-XBRL$/i,'')
+  const hint=/press release|general updates?|^updates?$/i.test(subject)?'The notice does not quantify the effect.':/source|headline only/i.test(fact)?'Only the headline is available.':'The available details do not establish the financial effect.'
+  pair[1]='Market impact: Unclear. '+hint+'\nRisk: No specific downside could be established from the source.'
+ }
+ const numbers=s=>s.replace(/(\d),(?=\d)/g,'$1').match(/\d+(?:\.\d+)?%?/g)||[]
+ const source=new Set(numbers([title,...details].join(' ')))
+ if(numbers(pair.join(' ')).some(n=>!source.has(n)))return ['Summary: '+title,'Market impact: Financial figures need review.\nRisk: The size of the effect is uncertain.']
+ return pair
 }
