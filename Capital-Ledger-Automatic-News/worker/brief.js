@@ -23,7 +23,15 @@ export function brief(title,...details){
  const company=filing?issuer:title.match(/^(.{2,65}?)\s+(?:to invest|invests|plans to invest|to spend|announces|has secured|wins|secures|reports|posts|acquires|raises)\b/i)?.[1]
  const subjectName=company||'The company'
  let summary=detail,impact=''
- if(filing&&/trading window/i.test(subject)){
+ if(/declaration of NAV\b/i.test(title)){
+  const nav=detail?.match(/as (?:on|of) ([A-Za-z]+ \d{1,2}, \d{4}) is (?:Rs\.?|₹)\s*([\d,]+(?:\.\d+)?)(?:\.|\s|$)/i)
+  if(nav)summary=issuer+' reported a net asset value of ₹'+nav[2]+' per unit on '+nav[1]+'.'
+  else summary||='The fund announced its net asset value per unit. The notice title does not include the amount.'
+  impact=/\bETF\b/i.test(title)?'The NAV is a reference for comparing the ETF’s market price with its holdings at the same time. Without a matching quote, a premium or discount cannot be inferred.':'A single NAV shows the value per unit. A return requires an earlier NAV and any distributions.'
+ }else if(/^Money Market Operations as on/i.test(title)){
+  summary||='The RBI released its money market operations report for '+title.replace(/^Money Market Operations as on /i,'')+'.'
+  impact='Overnight rates and net liquidity operations can indicate funding pressure at banks. The release title alone does not show whether liquidity tightened.'
+ }else if(filing&&/trading window/i.test(subject)){
   summary||=issuer+' filed a notice about when designated insiders may trade its shares.'
   impact='The restriction concerns insiders at '+issuer+'. The notice alone gives no indication of earnings or a halt to public trading.'
  }else if(filing&&/newspaper (?:publication|advertisement)/i.test(subject)){
@@ -45,7 +53,7 @@ export function brief(title,...details){
   if(amount&&/to invest|capex of|invests/i.test(title))impact=impact.replace('higher cash outflows','higher cash outflows from the '+amount+' plan')
  }else if(/\b(?:nifty|sensex|dow jones|nasdaq|s&p 500)\b/i.test(title)){
   impact=/nifty bank|bank nifty/i.test(title)&&/drag|fall|down|slide/i.test(title)?'Weak bank shares can weigh on the broader index even when other sectors hold up. The bank index move alone does not establish a market-wide sell-off.':'The index reflects its largest constituents most heavily. A similar move in the equal-weight index would indicate broader participation.'
- }else if(/\b(?:wins?|secures?|bags?|awarded)\b.{0,60}\b(?:order|contract|project)\b/i.test(title)){
+ }else if(/\b(?:wins?|secures?|bags?|bagging|receiving|awarded)\b.{0,60}\b(?:orders?|contracts?|projects?)\b/i.test(title)){
   impact=subjectName+' could recognise revenue as work is completed. '+(amount?'The '+amount+' headline figure':'Contract value')+' does not establish profit after execution costs.'
  }else if(/\b(?:acquires?|acquisition|takeover|merger|buyout)\b/i.test(title)){
   impact='For the buyer, financing costs and integration expenses could offset gains from the acquired business. The effect on earnings depends on the final terms.'
@@ -86,7 +94,12 @@ export function brief(title,...details){
 export function presentEdition(data,cache={}){
  if(!Array.isArray(data?.stories))return data
  return {...data,stories:data.stories.map(s=>{
-  if(!Array.isArray(s)||!s[1]?.includes(' | tier=')||!/^Summary: (?:Publisher feed|Publisher page|Exchange metadata|NSE RSS item · exchange listing only) · /.test(s[3]))return s
+  if(!Array.isArray(s)||!s[1]?.includes(' | tier='))return s
+  if(/declaration of NAV\b|^Money Market Operations as on|bagging\/receiving of orders/i.test(s[2])&&!s[3].startsWith('Summary: Publisher')&&!s[4].includes(' Independent report ')){
+   const pair=brief(s[2],s[3].replace(/^Summary: /,''))
+   return [...s.slice(0,3),...pair,...s.slice(5)]
+  }
+  if(!/^Summary: (?:Publisher feed|Publisher page|Exchange metadata|NSE RSS item · exchange listing only) · /.test(s[3]))return s
   const detail=s[3].replace(/^Summary: .*? · \d{4}-\d\d-\d\d(?:T\S+| \(time undisclosed\))(?: · )?/,'')
   let original=''
   const sig=cache[s[6]]?.signature
