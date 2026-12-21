@@ -92,8 +92,44 @@ const appSource=String.raw`function app(vault){
 }
 `
 export function decorate(page){
- return page.replace('V9.5','V10').replace('<div id="tools95"></div>', '<div id="tools95"></div><button id="install96">Install app</button><p id="offline96" hidden>Offline · Previously loaded news may be outdated.</p>').replace('</body>',()=>`
+ return page.replace('V9.5','V10').replace('<div id="tools95"></div>', '<div class="readerTools"><div id="tools95"></div><button id="install96">Install app</button></div><p id="offline96" hidden>Offline · Previously loaded news may be outdated.</p>').replace('</body>',()=>`
 <style>#install96,#app96 button{background:#13644e;color:white;border:none;border-radius:8px;font:600 14px system-ui;padding:10px 14px}#install96{margin:8px 0}#app96{color:var(--ink);background:var(--paper);border:1px solid var(--line);border-radius:16px;width:min(480px,92vw);max-height:88vh;padding:22px}#app96::backdrop{background:#091c20aa}#app96 input{display:block;width:100%;padding:12px;margin:10px 0;font-size:16px}#app96 button{margin:4px 0}#close96{float:right}#msg96{font-weight:600}</style>
+<style>
+.readerTools{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.readerTools #tools95{flex:1 1 auto}
+body>header{background:#0b332d;color:#fffaf1;border:0;border-top:3px solid #bd9653;padding:16px max(20px,calc((100vw - 1080px)/2));position:relative}
+header .brand{font:normal 30px/1.1 Georgia,serif;color:#fffaf1;letter-spacing:-.9px}
+header .sub{color:#c4d9cf;letter-spacing:.45px;margin-top:4px}
+header .monogram{background:transparent;color:#ecd096;border:1px solid #c2a264;border-radius:50%;font:normal 18px Georgia,serif;width:46px;height:46px;flex-shrink:0}
+header .headerlinks :is(a,button,select){border:1px solid #ffffff47;background:#ffffff0a;color:#fff;border-radius:8px}
+header .headerlinks :is(a,button,select):hover{background:#245648;color:white}
+header .headerlinks select option{color:CanvasText;background:Canvas}
+:root[data-theme=light]{--bg:#f6f5f0;--paper:#fff;--ink:#142f29;--line:#dce2dc;--soft:#e6f2eb}
+@media(prefers-color-scheme:light){:root:not([data-theme=dark]){--bg:#f6f5f0;--paper:#fff;--ink:#142f29;--line:#dce2dc;--soft:#e6f2eb}}
+#deskStrip{gap:30px;margin-bottom:18px}
+#deskStrip button.active{border-color:#b7904c;color:var(--ink)}
+.head h1{font:600 32px Georgia,serif;letter-spacing:-.7px}
+#bar95{padding-top:10px;margin-bottom:16px}
+#topics{padding:10px 0 12px}
+#topics button.active{background:#115945;color:white;border-color:#115945}
+#cards:not(.compact) .card{background:var(--paper);border:1px solid var(--line);border-radius:12px;box-shadow:0 2px 5px #09291a06;padding:21px 24px;margin-bottom:12px}
+#cards:not(.compact) .card.tracked{border-left:4px solid var(--green)}
+#cards:not(.compact) .card h3{font:600 23px/1.25 Georgia,serif;letter-spacing:-.32px;margin:12px 0 8px;max-width:76ch}
+#cards .card p{line-height:1.55;max-width:88ch}
+#cards .card .impact{border-left:3px solid var(--green);padding:12px 16px}
+#cards .card .impact>div+div{border-top:1px solid var(--line);padding-top:8px;margin-top:8px}
+#cards .card .analysis summary{color:var(--green);font-weight:600;font-size:14px;padding:6px 0}
+#cards .card .source{font-size:13px}
+#cards .card .save{border-radius:7px}
+body #install96{margin:0;min-height:42px;background:var(--paper);border:1px solid var(--line);color:var(--green);padding:7px 12px}
+@media(max-width:680px){
+ body>header{padding:12px;gap:9px;flex-wrap:wrap}
+ header .brand{font-size:21px}header .monogram{height:34px;width:34px;font-size:14px}
+ body #install96{min-height:36px;font-size:13px}.readerTools{gap:5px}header .sub{display:none}#deskStrip{gap:8px;margin-bottom:12px}
+ .head h1{font-size:26px}#cards:not(.compact) .card{padding:16px}
+ #cards:not(.compact) .card h3{font-size:20px}#cards .card p{font-size:15px}
+ #cards .card .impact{padding:10px}#bar95{padding-top:5px}
+}
+</style>
 <dialog id="app96" aria-label="App settings"><button id="close96">Close</button><h2>The Capital Ledger</h2><p id="guide96"></p><button id="native96" hidden>Install now</button>
 <h3>Offline edition</h3><p>Save the current news edition on a personal device. Use a separate passphrase of at least 12 characters. It cannot be recovered. One encrypted copy per browser remains until replaced, deleted or signed out here. Account suspension cannot remotely erase it.</p>
 <input id="pass96" type="password" autocomplete="new-password" placeholder="New offline passphrase" aria-label="New offline passphrase"><button id="save96">Save edition</button> <button id="erase96">Delete copy</button><p role="status" id="msg96"></p></dialog>

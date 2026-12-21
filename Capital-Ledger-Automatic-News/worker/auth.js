@@ -1,6 +1,6 @@
 import {atomic} from './storage.js';
 export const OWNER='independent-owner-v1';
-const COOKIE='__Host-ledger_session', TTL=7*86400;
+const COOKIE='__Host-ledger_session', TTL=7*86400, REMEMBER=30*86400;
 const enc=new TextEncoder();
 export async function hash(s){return [...new Uint8Array(await crypto.subtle.digest('SHA-256',enc.encode(s)))].map(x=>x.toString(16).padStart(2,'0')).join('')}
 const random=()=>[...crypto.getRandomValues(new Uint8Array(32))].map(x=>x.toString(16).padStart(2,'0')).join('');
@@ -9,11 +9,11 @@ const sql=(env,s,...args)=>env.DB.prepare(s).bind(...args);
 const ready=env=>!!env.DB&&typeof env.OWNER_PASSWORD==='string'&&env.OWNER_PASSWORD.length>=24;
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const headers={'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff','X-Frame-Options':'DENY','Referrer-Policy':'same-origin'};
-const cookie=(v,age)=>COOKIE+'='+v+'; Path=/; Max-Age='+age+'; Secure; HttpOnly; SameSite=Strict';
+const cookie=(v,age)=>COOKIE+'='+v+'; Path=/'+(age==null?'':'; Max-Age='+age)+'; Secure; HttpOnly; SameSite=Lax';
 const redirect=(path,c)=>new Response(null,{status:303,headers:{...headers,Location:path,...(c?{'Set-Cookie':c}:{})}});
 export const deny=(status=403)=>Response.json({error:status===401?'Sign in required':status===503?'Account service unavailable':'Forbidden'},{status,headers});
-const page=(title,content,status=200,extra={})=>new Response(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)} · The Capital Ledger</title><style>:root{color-scheme:light dark}body{font:16px system-ui;max-width:780px;margin:48px auto;padding:0 20px}h1{font-family:Georgia,serif}form{margin:16px 0}input,button{font:inherit;padding:10px;border:1px solid #888;border-radius:7px;margin:5px 0}input{max-width:100%;box-sizing:border-box}label{display:block}button{cursor:pointer}a{color:inherit}section{border:1px solid #8885;border-radius:10px;padding:14px;margin:12px 0}code{overflow-wrap:anywhere;user-select:all}small{opacity:.8}.actions form{display:inline-block;margin:0 6px 0 0}</style></head><body><h1>The Capital Ledger</h1><h2>${esc(title)}</h2>${content}</body></html>`,{status,headers:{...headers,'Content-Type':'text/html; charset=utf-8','Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",...extra}});
-const loginPage=(msg='',status=200)=>page('Private sign in',`<p>Access is by invitation only.</p>${msg?'<p role="alert">'+esc(msg)+'</p>':''}<form method="post" action="/login"><label>Username<br><input name="username" autocomplete="username" required maxlength="64"></label><label>Password<br><input name="password" type="password" autocomplete="current-password" required maxlength="256"></label><button>Sign in</button></form>`,status);
+const page=(title,content,status=200,extra={})=>new Response(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)} · The Capital Ledger</title><style>:root{color-scheme:light dark}body{font:16px system-ui;max-width:780px;margin:48px auto;padding:0 20px}h1{font-family:Georgia,serif}form{margin:16px 0}input,button{font:inherit;padding:10px;border:1px solid #888;border-radius:7px;margin:5px 0}input{max-width:100%;box-sizing:border-box}label{display:block}button{cursor:pointer}a{color:inherit}section{border:1px solid #8885;border-radius:10px;padding:14px;margin:12px 0}code{overflow-wrap:anywhere;user-select:all}small{opacity:.8}.actions form{display:inline-block;margin:0 6px 0 0}body:has(.remember){color-scheme:light;background:linear-gradient(#0b332d 0 33%,#f4f3ed 33%);min-height:100svh;box-sizing:border-box;margin:0 auto;padding:clamp(48px,11vh,120px) 20px 28px;color:#193931;max-width:464px}body:has(.remember) h1{color:#fffaf0;text-align:center;font:normal clamp(28px,7vw,38px) Georgia,serif;letter-spacing:-1px;margin:0 auto 30px}body:has(.remember) main{padding:clamp(22px,6vw,36px);background:#fff;border-radius:14px;box-shadow:0 16px 45px #0b332d19;border-top:4px solid #c79d51}body:has(.remember) h2{font:600 25px Georgia,serif;margin:0 0 24px}form:has(.remember){margin:0}form:has(.remember) label{font:600 14px system-ui;margin-top:15px}form:has(.remember) input:not([type=checkbox]){width:100%;font-size:16px;padding:12px;border-color:#baccc4}form:has(.remember) .remember{display:flex;align-items:center;gap:9px;font-weight:500;cursor:pointer}.remember input{width:18px;height:18px;accent-color:#12644c;flex:none}.remember+small{display:block;margin:2px 0 22px 27px}form:has(.remember) button{width:100%;background:#0e5543;color:white;border:0;font-weight:600;padding:13px}form:has(.remember) button:hover{background:#09352c}p[role=alert]{color:#b33337}input:focus-visible,button:focus-visible{outline:3px solid #b8913c;outline-offset:3px}</style></head><body><h1>The Capital Ledger</h1><main><h2>${esc(title)}</h2>${content}</main></body></html>`,{status,headers:{...headers,'Content-Type':'text/html; charset=utf-8','Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",...extra}});
+const loginPage=(msg='',status=200)=>page('Sign in',`${msg?'<p role="alert">'+esc(msg)+'</p>':''}<form method="post" action="/login"><label>Username<br><input name="username" autocomplete="username" required maxlength="64"></label><label>Password<br><input name="password" type="password" autocomplete="current-password" required maxlength="256"></label><label class="remember"><input type="checkbox" name="remember" value="yes">Remember this device for 30 days</label><small>Leave unchecked on a shared device.</small><button>Sign in</button></form>`,status);
 function getToken(req){const v=(req.headers.get('cookie')||'').split(';').map(s=>s.trim()).find(s=>s.startsWith(COOKIE+'='))?.slice(COOKIE.length+1);return /^[ov]\.[0-9a-f]{64}$/.test(v||'')?v:null}
 const tokenHash=(env,t)=>hash('ledger-session-v1:'+t+(t.startsWith('o.')?':'+env.OWNER_PASSWORD:''));
 async function same(a,b){const [x,y]=await Promise.all([hash(a),hash(b)]);let diff=0;for(let i=0;i<x.length;i++)diff|=x.charCodeAt(i)^y.charCodeAt(i);return diff===0}
@@ -29,7 +29,7 @@ export async function authenticate(req,env){
 }
 async function login(req,env){
  if(!ready(env))return deny(503);
- if(req.method==='GET')return loginPage();
+ if(req.method==='GET')return await authenticate(req,env)?redirect('/'):loginPage();
  if(req.method!=='POST')return deny();
  if(Number(req.headers.get('content-length')||0)>4096)return deny();
  const ip=req.headers.get('CF-Connecting-IP')||'unknown',t=now(),slot=Math.floor(t/900);
@@ -51,11 +51,12 @@ async function login(req,env){
  }
  if(!user)return loginPage('Invalid username or password.',401);
  const token=(user.id===OWNER?'o.':'v.')+random();
+ const remember=f.get('remember')==='yes';
  const old=getToken(req);if(old)await sql(env,'DELETE FROM ledger_sessions WHERE token_hash=?',await tokenHash(env,old)).run();
- await sql(env,'INSERT INTO ledger_sessions(token_hash,user_id,generation,expires) VALUES(?,?,?,?)',await tokenHash(env,token),user.id,user.generation,t+TTL).run();
+ await sql(env,'INSERT INTO ledger_sessions(token_hash,user_id,generation,expires) VALUES(?,?,?,?)',await tokenHash(env,token),user.id,user.generation,t+(remember?REMEMBER:TTL)).run();
  await sql(env,'DELETE FROM ledger_sessions WHERE expires<=?',t).run();
  await sql(env,'DELETE FROM ledger_auth_attempts WHERE expires<=?',t).run();
- return redirect('/',cookie(token,TTL));
+ return redirect('/',cookie(token,remember?REMEMBER:null));
 }
 const actionForm=(id,action,label)=>`<form method="post" action="/admin"><input type="hidden" name="id" value="${esc(id)}"><button name="action" value="${action}">${label}</button></form>`;
 async function admin(req,env){
