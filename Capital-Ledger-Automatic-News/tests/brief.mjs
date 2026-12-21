@@ -1,0 +1,24 @@
+import {test} from 'node:test'
+import assert from 'node:assert/strict'
+import {brief,presentEdition} from '../worker/brief.js'
+test('keeps material details longer than twenty words and preserves abbreviations',()=>{
+ const lead='Dr. Lal Path Labs Ltd. reported that the proposed project could cost Rs. 450.5 crore over the next three years, subject to regulatory clearance.'
+ const [s]=brief('Lab expansion planned',lead+' Management expects to use internal funds. Read more at our website.')
+ assert.ok(s.includes(lead));assert.match(s,/internal funds/);assert.doesNotMatch(s,/Read more/)
+})
+test('matches impacts to events and keeps data from unrelated stories out',()=>{
+ const [s,i]=brief('Shyam Metalics to invest ₹1,800 cr in pipe, steel manufacturing facilities')
+ assert.match(i,/₹1,800 cr/);assert.match(s,/plans to invest/);assert.match(i,/Shyam Metalics/)
+ const [other,risk]=brief('Rico Auto Industries Limited — Trading Window-XBRL')
+ assert.match(other,/insiders/);assert.doesNotMatch(risk,/Metalics|₹/)
+})
+test('legacy metadata is replaced only in response and manual content survives',()=>{
+ const row=['Companies','Event | tier=1','Dr. Lal Path Labs Ltd. — Copy of Newspaper Publication','Summary: Publisher feed · 2026-12-21T07:07:25.000Z · Dr.','Market impact: Review','source','url']
+ const manual=[...row];manual[3]='Summary: authored'
+ const view=presentEdition({stories:[row,manual]})
+ assert.match(view.stories[0][3],/public notice/);assert.match(row[3],/Publisher feed/);assert.deepEqual(view.stories[1],manual)
+})
+test('no unsupported narrative with missing details',()=>{
+ const [s,i]=brief('Unspecific update','Unspecific update')
+ assert.match(s,/Headline only/);assert.match(i,/does not establish/)
+})
