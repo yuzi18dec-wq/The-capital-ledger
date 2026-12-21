@@ -440,8 +440,9 @@ async function cycle(env,ctx,now,expires){
  }
  if(status.tavily?.hour!==hour&&budget.remaining>=2)incoming.push(...await tavily(env,now,status,budget))
  // Rotate exchange observations independently, retaining the last good snapshot on failure.
- if(env.AUTO_MARKET!=='false'&&slot%3===1&&budget.remaining>=2){
-  const kind=['indices','equities','flows','filings'][Math.floor(slot/3)%4]
+ const expand=prev?.market?.equities?.result===50&&budget.remaining>=5
+ if(env.AUTO_MARKET!=='false'&&(slot%3===1||expand)&&budget.remaining>=2){
+  const kind=expand?'equities':['indices','equities','flows','filings'][Math.floor(slot/3)%4]
   const marketBudget={remaining:Math.min(4,budget.remaining-1)},before=marketBudget.remaining
   const data=await collectMarket(env,now,marketBudget,incoming,[kind])
   budget.remaining-=before-marketBudget.remaining

@@ -162,11 +162,12 @@ async function fetchCloses(now,budget){
   const c=line.split(',').map(x=>x.trim()),[ticker,series,date]=c
   if(series!=='EQ'||!ticker||known.has(ticker)||calendar(date)!==day)continue
   const price=number(c[8]),prior=number(c[3]),volume=number(c[vi])
-  if(!(price>0&&prior>0&&volume>0))continue
+  if(!(price>0&&prior>0))continue
   rows.push({ticker,company:ticker,price,volume,change:(price/prior-1)*100,asOf:day,dayOnly:true})
   known.add(ticker)
  }
  const indices=Object.fromEntries((index.data||[]).map(x=>[x.index||x.indexSymbol,number(x.percentChange)]).filter(([k,v])=>k?.startsWith('NIFTY ')&&Number.isFinite(v)))
+ if(rows.length<=50)throw Error('Incomplete CSV equity coverage')
  return {indices,source:{url,label:'NSE daily closing prices · '+day},membership:endpoints.equities,rows}
 }
 export async function collectMarket(env,now,budget,found,kinds=Object.keys(endpoints)){
