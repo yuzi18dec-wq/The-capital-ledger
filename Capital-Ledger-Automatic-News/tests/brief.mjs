@@ -116,6 +116,7 @@ test('11.1 routine versus material examples',()=>{
   assert.equal(editorial(t).routine,true);assert.equal(editorial(t).main,false)
  }
  assert.ok(editorial('ABC credit rating downgraded').main)
- const summary=checkedBrief('Why small-cap renewable energy stock snapped 7-day losing streak, jumps 9% despite Sensex, Nifty fall? Target, returns')[0]
+ const [summary,impact]=checkedBrief('Why small-cap renewable energy stock snapped 7-day losing streak, jumps 9% despite Sensex, Nifty fall? Target, returns')
+ assert.match(impact,/outperformed both benchmarks/)
  assert.match(summary,/rose 9%.*7-day losing streak/)
 })
