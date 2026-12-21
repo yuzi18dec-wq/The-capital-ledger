@@ -1,3 +1,19 @@
+// Only merge narrow, same-day event identities. Preserve revisions.
+export function alias(row){
+ const [,meta,t]=row
+ const date=meta?.match(/event=[^| ]*?(\d{4}-\d\d-\d\d)\b/)?.[1]
+ if(!date||!meta.includes(' | tier=')||/revised|update|amend|correct|further|additional|second|withdraw/i.test(t))return ''
+ const name=t.toLowerCase().trim()
+ if(/ — trading window(-xbrl)?$/.test(name))return date+' '+name.replace(/-xbrl$/,'')
+ const m=name.match(/^([a-z0-9&.-]+)(?:'s vc arm| ventures)? invests in (?:enterprise |agentic |ai company |startup )*([a-z0-9.-]{5,} ai)(?: to .*|$)/)
+ return m&&!/\d/.test(name)?[date,m[1],m[2]].join('|'):''
+}
+export function offTopic(t){
+ return /\b(?:olympic|cricket|football|wfi|aiff|bollywood|wedding|temple|poll campaign|assembly polls|rule 267 notices)\b/i.test(t)&&!/\b(?:shares?|invests?|revenue|profits?|sponsor\w*|financ\w*|sales|contracts?|rights|tax|bonds?|ipo|budget|listed|stocks?|markets?)\b/i.test(t)
+}
+export function directory(u){
+ return /^https:\/\/(?:www\.)?nseindia\.(?:in|com)\/companies-listing\/corporate-filings-announcements\/?(?:[?#]|$)/i.test(u)
+}
 // Extract only publisher sentences. Preserve amounts, attribution and qualifications.
 const normal=s=>s.toLowerCase().replace(/[^\p{L}\p{N}%₹$]+/gu,' ').trim()
 function excerpt(raw,title){
@@ -20,7 +36,7 @@ export function brief(title,...details){
  const filing=subject&&issuer.length<110&&/limited|ltd\.?(?: \(\d+\))?$|corp\.?$|industries$|bank$|technologies$/i.test(issuer)
  const detail=details.filter(Boolean).map(x=>excerpt(x,title)).find(Boolean)
  const text=title+' '+(detail||'')
- const amount=(filing?text:title).match(/(?:₹|Rs\.?\s*|\$|USD\s+)[\d,.]+(?:\s*(?:crores?|cr|lakh|million|billion|trillion|mn|bn))?\b/i)?.[0]
+ const amount=text.match(/(?:₹|Rs\.?\s*|\$|USD\s+)[\d,.]+(?:\s*(?:crores?|cr|lakh|million|billion|trillion|mn|bn))?\b/i)?.[0]
  const company=filing?issuer:title.match(/^(.{2,65}?)\s+(?:to invest|invests|plans to invest|to spend|announces|has secured|wins|secures|reports|posts|acquires|raises)\b/i)?.[1]
  const subjectName=company||'The company'
  let summary=detail?.replace(/^.{1,130}? has informed the (?:stock )?exchange (?:about|regarding) ['"]?(?:intimation regarding )?/i,'').replace(/['"]\.?$/,'').replace(/\bMTPA\b/gi,'million tonnes a year').replace(/\bYoY\b/gi,'year on year').replace(/\bQoQ\b/gi,'from the previous quarter')
@@ -45,9 +61,16 @@ export function brief(title,...details){
   }else if(filing&&/acquisition of (?:industrial )?(?:property|land)/i.test(text)){
   if(/^acquisition of industrial property for setting up of the proposed manufacturing and assembling facility\.?$/i.test(summary))summary='The company reported a property purchase for a proposed factory and assembly site.'
   explain('The site could support future production.','Construction delays could tie up cash before sales begin.')
- }else if(filing&&/\b(?:investment in|capital expenditure|capacity expansion)\b/i.test(text)){
+ }else if(/\b(?:invests in|investment in)\b/i.test(title)&&/\b(?:ai|software|startup|technology platform)\b/i.test(title)){
+  explain(/hiring|onboarding/i.test(text)?'Automating hiring could lower recruitment costs.':'The investment could give the buyer access to new technology.','Integration costs could outweigh any savings.')
+ }else if(/\b(?:fd|fixed deposit) rates?\b/i.test(title)){
+  if(!summary&&/pays up to/i.test(title))summary='The reported maximum is '+title.split(/pays up to/i).pop().trim()+' for the '+(title.match(/\d+-day/i)?.[0]||'stated')+' deposit. Eligibility may vary.'
+  explain('The revised rates affect returns on new deposits.','The top rate may apply only to certain customers.')
+ }else if(/\btreasury yields?\b/i.test(title)){
+  explain('Steady yields suggest little change in benchmark borrowing costs.','A rise in yields would lower existing bond prices.')
+ }else if(/\b(?:invests?|investment|capex|capacity addition|capacity expansion)\b/i.test(text)&&/\b(?:capacity|facilit(?:y|ies)|factory|plant|mill|manufacturing)\b/i.test(text)){
   const facility=/pipe/i.test(text)?'pipe demand':/mill/i.test(text)?'mill utilisation':'demand for the additional output'
-  explain('New capacity could lift sales.','Weak '+facility+' could delay returns on '+(amount||'the investment')+'.')
+  explain(subjectName+' could grow sales if the extra output sells.','Weak '+facility+' could delay returns on '+(amount||'the investment')+'.')
  }else if(/\b(?:layoffs?|job cuts?|cuts? jobs|cutting jobs)\b/i.test(title)){
   explain('A smaller workforce could lower payroll costs.','Severance payments could reduce near-term savings.')
  }else if(/\b(?:stock split|share split|bonus issue)\b/i.test(title)){
@@ -56,13 +79,14 @@ export function brief(title,...details){
   explain('Fewer shares could lift earnings per share.','Cash spent on the buyback leaves less for investment.')
  }else if(/\b(?:tariffs?|import duty|export ban)\b/i.test(title)){
   explain('Trade costs could change for affected goods.','Exemptions and start dates could change who pays more.')
- }else if(/\b(?:capex|to invest|invests|capital expenditure|capacity expansion|expansion plan)\b/i.test(title)&&!/(?:stock picks|how to invest|investors? to invest)/i.test(title)){
-  explain(subjectName+' could grow sales with new capacity.','Weak '+(/pipe/i.test(text)?'pipe demand':'demand')+' could delay returns on '+(amount&&/to invest|capex of|invests/i.test(title)?amount:'the project')+'.')
+ }else if(/\b(?:capex|capital expenditure|expansion plan)\b/i.test(title)&&!/(?:stock picks|how to invest|investors? to invest)/i.test(title)){
+  explain(subjectName+' may need cash to fund the spending.','Weak '+(/pipe/i.test(text)?'pipe demand':'demand')+' could delay returns on '+(amount&&/to invest|capex of|invests/i.test(title)?amount:'the project')+'.')
   
  }else if(/\b(?:nifty|sensex|dow jones|nasdaq|s&p 500)\b/i.test(title)){
   explain(/nifty bank|bank nifty/i.test(title)&&/drag|fall|down|slide/i.test(title)?'Bank losses can pull the broader index lower.':'Large companies have more influence on the index.','Smaller stocks may move in a different direction.')
  }else if(/\b(?:wins?|secures?|bags?|bagging|receiving|awarded)\b.{0,60}\b(?:orders?|contracts?|projects?)\b/i.test(title)){
-  if(!summary||(/^bagging\/receiving/i.test(summary)&&!amount&&!/crore|lakh|million/i.test(summary)))summary='The company reported a new order. The feed gives no order value.'
+  if(amount&&(!summary||/^bagging\/receiving/i.test(summary)))summary='The reported order value is '+amount+'.'
+  else if(!summary||(/^bagging\/receiving/i.test(summary)&&!amount&&!/crore|lakh|million/i.test(summary)))summary='The company reported a new order. The feed gives no order value.'
   explain('The order could lift sales as work is completed.','Higher costs or delays could reduce profit.')
  }else if(/\b(?:acquires?|acquisition|takeover|merger|buyout)\b/i.test(title)){
   explain('The deal could expand the buyer’s business.','Borrowing and integration costs could reduce the benefits.')
@@ -107,9 +131,27 @@ export function brief(title,...details){
 // Upgrade only auto-generated metadata placeholders in the API response. Leave D1 unchanged.
 export function presentEdition(data,cache={}){
  if(!Array.isArray(data?.stories))return data
- return {...data,stories:data.stories.map(s=>{
+ const current=arguments.length>1 // Only the current edition receives the source cache. Keep saved and archive views complete.
+ const seen=new Set()
+ return {...data,stories:data.stories.filter(s=>{
+  if(!current||!Array.isArray(s)||!s[1]?.includes(' | tier='))return true
+  if(!s[1].includes(' | tier=1')&&offTopic(s[2]))return false
+  const k=alias(s)
+  if(!k)return true
+  if(seen.has(k))return false
+  seen.add(k)
+  return true
+ }).map(s=>{
+  if(Array.isArray(s)&&directory(s[6])&&!s[5].includes('Directory only'))s=[...s.slice(0,5),s[5]+' · Directory only',...s.slice(6)]
   if(!Array.isArray(s)||!s[1]?.includes(' | tier='))return s
-  if(s[4].includes('\nRisk: '))return s
+  if(s[4].includes('\nRisk: ')){
+   if(!/could grow sales with new capacity|does not establish|gives no order value/.test(s[4]+s[3]))return s
+   const raw=s[3].replace(/^Summary: /,'')
+   const pair=brief(s[2],/^(Headline only|The company reported a new order\. The feed gives no order value)/.test(raw)?'':raw)
+   if(!/Headline only|gives no order value/.test(raw))pair[0]=s[3]
+   pair[1]+=s[4].match(/ Independent report https:\/\/\S+$/)?.[0]||''
+   return [...s.slice(0,3),...pair,...s.slice(5)]
+  }
   const placeholder=/^Summary: (?:Publisher feed|Publisher page|Exchange metadata|NSE RSS item · exchange listing only) · /.test(s[3])
   if(!placeholder){
    if(!s[1].includes(' | checked=')&&!/declaration of NAV\b/i.test(s[2]))return s

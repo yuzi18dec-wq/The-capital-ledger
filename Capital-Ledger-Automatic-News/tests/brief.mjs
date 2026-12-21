@@ -39,3 +39,18 @@ test('NAV disclosure takes priority over index name on both live and existing st
  const row=['Companies','Event | tier=1',title,'Summary: '+raw,'Market impact: Index breadth','source','url']
  assert.deepEqual(presentEdition({stories:[row]}).stories[0].slice(3,5),pair)
 })
+test('headline value survives a missing description',()=>{
+ const [s]=brief('Sterling and Wilson bags Rs 2,520 cr orders')
+ assert.match(s,/2,520 cr/);assert.doesNotMatch(s,/no order value/)
+})
+test('software investment and factory expansion carry different risks',()=>{
+ const [,i]=brief("IndiGo's VC arm invests in NuPlay AI to deploy AI across airline operations",'The companies are developing hiring and onboarding tools.')
+ assert.match(i,/hiring/);assert.doesNotMatch(i,/capacity/)
+ assert.match(brief('Tyre maker plans ₹6,000 crore investment to expand capacity by 25%')[1],/output/)
+})
+test('current view groups cross-format and publisher variants without hiding saved rows',()=>{
+ const titles=["IndiGo's VC arm invests in NuPlay AI to deploy AI across airline operations","IndiGo Ventures invests in enterprise agentic AI company NuPlay AI","ABC Limited — Trading Window","ABC Limited — Trading Window-XBRL","ABC Limited — Revised Trading Window","WFI may end Olympic weight switch"]
+ const stories=titles.map((t,i)=>['News','Event | event=x'+i+'-2026-12-21 | tier=2',t,'Summary: X','Market impact: X\nRisk: X','Source','https://example.org/'+i])
+ assert.equal(presentEdition({stories},{}).stories.length,3)
+ assert.equal(presentEdition({stories}).stories.length,6)
+})
