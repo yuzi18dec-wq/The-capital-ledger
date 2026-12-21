@@ -27,7 +27,7 @@ with sync_playwright() as p:
   def count():return a.inner_text('#count')
   print(w,count(),a.evaluate('document.body.scrollWidth'))
   assert '63 stories' in count() and a.evaluate('document.body.scrollWidth')<=w
-  assert a.locator('#deskStrip button').count()==6
+  assert a.locator('#deskStrip button').count()==7
   def topic(t):a.locator('#topics').get_by_text(t,exact=True).click()
   def go(t):a.locator('#deskStrip').get_by_text(t,exact=True).click()
   a.click('#show95');assert a.locator('#cards article').count()==63
@@ -55,14 +55,17 @@ with sync_playwright() as p:
     render()
   }''')
   assert '1 story' in count() and 'debentures' in a.inner_text('#cards'),count()
+  go('Briefing');assert 'debentures' in a.inner_text('#cards')
   go('Watchlist');assert '2 stories' in count()
   go('Calendar');assert '2099-12-28' in a.inner_text('#cards')
   a.evaluate("preferences.watch=['Other','Acme','Missing','NSE:IIFL']; intelligence.exchange.rows.push({ticker:'IIFL',company:'IIFL',price:100,change:-0.1,asOf:new Date().toISOString()})")
-  go('Movers');assert '+2.00%' in a.inner_text('#cards') and '-1.00%' in a.inner_text('#cards')
+  go('Movers');assert '+2.00%' in a.inner_text('#cards') and '-1.00%' not in a.inner_text('#cards')
   assert 'debentures' in a.inner_text('#cards')
   assert 'ACME' in a.locator('#cards article').first.inner_text()
+  assert 'Watchlist gainers' in a.inner_text('#cards')
+  a.get_by_text('Losers',exact=True).click();assert '+2.00%' not in a.inner_text('#cards')
   assert 'IIFL · -0.10%' in a.inner_text('#cards')
-  assert all(x in a.inner_text('#cards') for x in ['Watchlist gainers','Watchlist losers','Prices unavailable'])
+  assert all(x in a.inner_text('#cards') for x in ['Watchlist losers','Prices unavailable'])
   assert 'Missing' in a.inner_text('#cards') and 'Your watchlist' in a.inner_text('#cards')
   go('All news');assert '3 stories' in count()
   assert not errors,errors
