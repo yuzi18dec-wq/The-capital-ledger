@@ -47,11 +47,29 @@ export class LedgerEvents {
   const stages=Array.from(new Set(words.filter(w=>/^(?:correction|revised|revises|clarifies|amended|amends|withdraws|denies|rejects?|revoked|cancelled|not|no|may|likely|plans?|proposes?|seeks?|approves?|agrees?|completes?|completed|closes?|listed|listing|allotment|filed|files|opens?|falls?|drops?|cuts?|rises?|gains?|up|down|loss|profit|sell|acquire|raise|win)$/.test(w)))).sort().join(',')
   const tokens=new Set(words.filter(w=>w.length>=2&&!/^(?:the|by|in|to|of|on|from|for|and|with|an|as|its|at|after|gets?|news|announces?|announced|details|update|here|what|know|all|about|today|check|how|why|more|than|into|million|billion|crore|lakh|trillion)$/.test(w)))
   const recurring=/\b(?:daily|weekly|morning|closing|auction|report|roundup|snapshot|wrap|dividend|market today|trading window)\b/.test(title)
-  const entry={row:s,id,day,path,title,facts,stages,tokens,recurring}
+  // Match agency actions across time zones without merging market reactions or revisions.
+  let action=''
+  const agency=title.match(/\b(s p|fitch|moody s|crisil|icra)\b/)?.[1]
+  if(agency&&!facts&&!/\b(?:may|could|denies|after|if|no|not|risk of|revised|correction|outlook|bonds?|notes?|debt|facilit\w*|from|to|watch)\b/.test(title)&&!s[2].includes('?')){
+   const issuer=title.match(/^(?:s p|fitch|moody s|crisil|icra)(?: global)?(?: ratings?)? downgrades? ([a-z]{4,})(?: (?:as|amid|due|citing|because|on)\b|$)/)?.[1]
+    ||title.match(/^([a-z]{4,})(?: s)? (?:credit )?rating (?:cut|downgraded) by (?:s p|fitch|moody s|crisil|icra)\b/)?.[1]
+   if(issuer)action=agency+'|downgrade|'+issuer
+  }
+  // Match priced events only with an explicit issuer, completed action and unit.
+  if(facts&&!/\b(?:may|likely|plan\w*|propos\w*|up to|tranche|additional|revis\w*|amend\w*|not|denies|cancel\w*|correction|approval|seeks?|second|first|after|could)\b/i.test(s[2])&&!s[2].includes('?')){
+   const hit=title.match(/^([a-z][a-z ]{2,48}?) (raise|win) (?:a |an )?(?:order |contract )?(?:worth )?([₹$€£])\s*(\d+(?:\.\d+)?) (crore|million|billion|lakh)\b/)
+   if(hit){
+    const kind=hit[2]==='win'?/\b(?:order|contract)\b/.test(title)&&'contract':/\b(?:ncds?|debentures?)\b/.test(title)?'ncd':/\bqip\b/.test(title)?'qip':/\bbonds?\b/.test(title)&&'bond'
+    const counterparty=title.match(/\bfrom ([a-z ]+)$/)?.[1]?.trim()
+    if(kind&&(kind!=='contract'||counterparty))action=[hit[1],kind,facts,counterparty||'',stages].join('|')
+   }
+  }
+  const entry={action,pub,row:s,id,day,path,title,facts,stages,tokens,recurring}
   this.memo.set(s,entry)
   return entry
  }
  matches(a,b){
+  if(a.action&&a.action===b.action&&Math.abs(a.pub-b.pub)<=86400000)return true
   const samePath=a.path&&a.path===b.path
   if(a.stages!==b.stages||a.facts!==b.facts)return false
   if(a.day!==b.day){
@@ -75,6 +93,7 @@ export class LedgerEvents {
  }
  buckets(a){
   const keys=['title:'+a.title]
+  if(a.action)keys.push('agency:'+a.action)
   if(a.path)keys.push('url:'+a.path)
   if(a.tokens.size>=3){
    const prefix='words:'+a.stages+'|'+a.facts+'|'

@@ -98,3 +98,17 @@ test('V11 routine filings respect the watchlist even in all mode',async()=>{
  assert.equal((await sendPush(f.env,[item])).sent,1)
  assert.equal(calls,1)
 })
+
+test('V11.3 NAV requires the instrument and accepted alerts cannot replay',async()=>{
+ const f=await fixture()
+ let calls=0
+ f.responses.set(endpoint,()=>{calls++;return new Response(null,{status:201})})
+ const item={...notice,title:'Acme Nifty IPO ETF (544092) — MF NAV as on 21 December',important:true}
+ const pref='watchlists/'+await hash(OWNER)+'.json'
+ await f.put(pref,{watch:['Acme','Nifty'],mode:'all'})
+ assert.equal((await sendPush(f.env,[item])).sent,0)
+ await f.put(pref,{watch:['BSE:544092'],mode:'all'})
+ assert.equal((await sendPush(f.env,[item])).sent,1)
+ assert.equal((await sendPush(f.env,[item])).sent,0)
+ assert.equal(calls,1)
+})

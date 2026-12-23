@@ -17,7 +17,7 @@ export function directory(u){
 // Extract only publisher sentences. Preserve amounts, attribution and qualifications.
 const normal=s=>s.toLowerCase().replace(/[^\p{L}\p{N}%₹$]+/gu,' ').trim()
 function excerpt(raw,title){
- const text=raw.split(/\s*\|\s*SUBJECT\s*:/i)[0].replace(/&#(?:8377|x20b9);/gi,'₹').replace(/&(?:rsquo|lsquo);/gi,"'").replace(/&(?:ldquo|rdquo);/gi,'"').replace(/&(?:nbsp|#160);/gi,' ').replace(/\s+/g,' ').trim()
+ const text=raw.replace(/^(?:Summary:\s*)?Headline only\. No further details were provided\.$/i,'').replace(/\b(Ltd|Limited)has\b/gi,'$1 has').split(/\s*\|\s*SUBJECT\s*:/i)[0].replace(/&#(?:8377|x20b9);/gi,'₹').replace(/&(?:rsquo|lsquo);/gi,"'").replace(/&(?:ldquo|rdquo);/gi,'"').replace(/&(?:nbsp|#160);/gi,' ').replace(/\s+/g,' ').trim()
  if(!text||/\|SUBJECT:|https?:\/\/|<[^>]+>|\b[A-Z]{5}\d{4}[A-Z]\b/i.test(text))return ''
  const parts=text.split(/(?<!\b(?:Dr|Mr|Mrs|Ms|Prof|Ltd|Inc|Rs|[A-Z])\.)(?<!\b[A-Z]\.[A-Z]\.)(?<=[.!?])\s+(?=[A-Z0-9"“₹$])/)
  const out=[]
@@ -51,10 +51,12 @@ export function brief(title,...details){
  }else if(/\bipo\b.*\b(?:blueprint|lessons?|case study)\b/i.test(title)){
   summary||=title
   explain('This compares an earlier listing with future investments.','The earlier listing cannot predict returns on other investments.')
+ }else if(/\b(?:downgraded?|downgrades|rating cut)\b/i.test(title)&&/\b(?:ratings?|s&p|fitch|crisil|icra|moody.s)\b/i.test(title)){
+  explain('A lower credit rating can raise the cost of new borrowing.','The effect depends on upcoming refinancing and loan terms.')
  }else if(editorial(title).debt){
-  summary||=title
+  if(!filing||subject.length<45)summary||=title
   explain('New borrowing can fund operations or replace existing debt.','Interest costs and repayment dates matter. Refinancing may leave total debt unchanged.')
- }else if(/declaration of NAV\b/i.test(title)){
+ }else if(editorial(title).nav){
   const nav=detail?.match(/as (?:on|of) ([A-Za-z]+ \d{1,2}, \d{4}) is (?:Rs\.?|₹)\s*([\d,]+(?:\.\d+)?)(?:\.|\s|$)/i)
   if(nav)summary='The fund reported ₹'+nav[2]+' per unit on '+nav[1]+'.'
   else summary||='The fund announced its net asset value per unit. The notice title does not include the amount.'
@@ -131,6 +133,15 @@ export function brief(title,...details){
  }
  if(!summary&&filing&&/^press release$/i.test(subject))summary='The company issued a press release. The feed did not include its contents.'
  if(!summary)summary=moveSummary(title)
+ // A filing subject may contain the full decision even when its body is absent.
+ if(!summary&&filing&&subject.length>=45&&subject.length<=340&&/\b(?:allotted|approved|issued|entered into|received|scheduled|proposed|acquired|resigned|declared|completed|awarded)\b/i.test(subject)){
+  const fact=subject.replace(/\b(Ltd|Limited)has\b/gi,'$1 has').replace(/^.{1,125}? has informed (?:the )?(?:BSE|NSE|exchange) that /i,'')
+  summary=issuer.replace(/\s*\(\d+\)$/,'')+' — '+fact
+ }
+ if(!summary&&!filing&&/\b(?:s&p|moody.s|fitch|crisil|icra)\b/i.test(title)&&/\b(?:downgrades?|downgraded|rating cut)\b/i.test(title)&&!/[?]|\b(?:may|could|possible|potential downgrade|denies|if|after|risk of|no|not)\b/i.test(title)){
+  const why=title.match(/\s+(?:because of|citing|due to|amid|as)\s+(.{12,160})$/i)
+  if(why)summary=title.slice(0,why.index)+'. Reported context: '+why[1].replace(/\.$/,'')+'.'
+ }
  if(!summary)summary=filing?'The company filed “'+subject.replace(/-XBRL$/i,'')+'”. No further details were provided.':'Headline only. No further details were provided.'
  if(!impact&&detail){
   const effect=detail.split(/(?<=[.!?])\s+/).find(x=>/\b(?:could|may|would|expected to|likely to|will) (?:raise|reduce|lower|increase|boost|cut|lift|weigh on|improve|hurt|support|expand|erode|hit)\b/i.test(x)&&/\b(?:revenue|earnings|costs?|margins?|demand|supply|debt|rates?|prices?|sales|capacity|profit|exports?|output)\b/i.test(x))
@@ -247,6 +258,10 @@ export function checkedBrief(title,...details){
 // Shared, deterministic routing. Keep self-contained for the browser.
 export function editorial(title, tier=2, age=0){
  const t=String(title).replace(/[-–—_/]/g,' ').replace(/\s+/g,' ')
+ // Fund names often contain index names and "IPO". Classify the filing first.
+ const subject=String(title).split(/\s+[—–]\s+/).at(-1)
+ if(/\b(?:declaration|disclosure|statement|publication|intimation)\s+(?:of\s+)?(?:(?:mf|mutual fund|isif|daily)\s+)?(?:n\.?a\.?v\.?s?\b|net asset values?\b)|\b(?:navs?|net asset values?)\s+(?:as (?:on|of)|for|dated|declaration|disclosure)\b|^(?:(?:mf|isif) )?nav$/i.test(subject))
+  return {main:false,routine:true,nav:true,debt:false,funding:false,urgent:false,score:0,reason:'Routine filing'}
  const issue=/\b(?:issu(?:es?|ed|ance|ing)|allot(?:s|ment|ted)?|rais(?:e[sd]?|ing)|float(?:s|ed)?|launch(?:es|ed)?|approv(?:es?|ed|al)|placement|borrow(?:ing|s|ed)?|proposes?)\b/i.test(t)
  const debt=issue&&/\b(?:debentures?|ncds?|bonds?|senior notes?|secured notes?|convertible notes?|commercial paper|debt|borrowings?|term loans?|masala bonds?|ecbs?)\b/i.test(t)&&!/\b(?:redemption|interest payment|payment of interest|record date for interest)\b/i.test(t)
  const funding=debt||/\braise[sd]? (?:₹|\$)\s*\d/i.test(t)||/\b(?:fund ?raising|capital raising|rights issue|preferential issue|qualified institutional placement|qip|raises? (?:rs|usd)|ipo|drhp|rhp)\b/i.test(t)

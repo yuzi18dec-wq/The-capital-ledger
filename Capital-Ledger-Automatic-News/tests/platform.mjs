@@ -16,7 +16,7 @@ try{
  await db.exec("CREATE TABLE ledger_users(id TEXT, username TEXT, active INTEGER, generation INTEGER)")
  const token='o.'+'a'.repeat(64)
  await db.prepare('INSERT INTO ledger_sessions VALUES(?,?,?,?)').bind(createHash('sha256').update('ledger-session-v1:'+token+':'+pass).digest('hex'),'independent-owner-v1',0,Math.floor(now/1000)+900).run()
- const list=Array.from({length:87},(_,i)=>({title:'Release '+i,url:'https://www.livemint.com/'+i,feed:true,label:'Mint',time:now-50000+i,queuedAt:now-1000}))
+ const list=Array.from({length:87},(_,i)=>({title:'Acme reports revenue growth of ₹'+i,url:'https://www.livemint.com/'+i,feed:true,label:'Mint',time:now-50000+i,queuedAt:now-1000}))
  const seed=JSON.stringify(list)
  await db.prepare('INSERT INTO ledger_documents VALUES(?,?)').bind('auto-v5-pending.json',seed).run()
  const worker=await app.getWorker()

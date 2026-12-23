@@ -248,7 +248,7 @@ function makeStory(a,now,confirm){
  const basis=a.listing?'NSE RSS item · exchange listing only':a.pageMatched?'Publisher page':a.label==='NSE filing'?'Exchange metadata':'Publisher feed'
  const label=['','Primary source','Trusted publisher reporting','Corroborated reporting'][a.tier]
  const time=a.releaseDay?d+' (time undisclosed)':iso(a.time)
- const title=a.title.slice(0,900)
+ const title=a.title.replace(/\b(Ltd|Limited)has\b/gi,'$1 has').slice(0,900)
  const tag=identity(rule,title,d)
  const placement=editorial(title,a.tier,now-a.time)
  const rank=placement.score,importance=placement.urgent?'Critical':placement.routine?'Low':placement.main?'High':'Medium'
@@ -419,7 +419,7 @@ async function cycle(env,ctx,now,expires){
  const health=state?.health||{}
  const cache=Object.fromEntries(Object.entries(state?.cache||{}).filter(([,v])=>v.until>now))
  const budget={remaining:12}
- const status={at:iso(now),hour,mode:'V11.1 source-only',phase:'continuous',window:{start:iso(now-WINDOW),end:iso(now)},
+ const status={at:iso(now),hour,mode:'V11.3 source-only',phase:'continuous',window:{start:iso(now-WINDOW),end:iso(now)},
   sources:[],errors:[],rejections:{},queueInput:pending.length,merged:0,cached:0,attempts:0,pageRequests:0,
   newStories:0,accepted:[],market:prev?.market||{},tavily:prev?.tavily||null}
  // Two feeds per tick. The cursor advances only with a successful commit.
@@ -519,14 +519,17 @@ async function cycle(env,ctx,now,expires){
  status.enrichment={attempted:0,matched:0,errors:[]}
  for(const a of ready){
   if(env.V10_EXECUTOR!=='worker'||budget.remaining<3||status.enrichment.attempted>=2)break
-  if(a.tier!==2||!a.feed||a.pageMatched||a.listing||/\.(pdf|xml|zip)($|\?)/i.test(a.url)||(a.feedDescription||'').length>90&&a.feedDescription!==a.title)continue
+  if(a.tier!==2||!a.feed||a.pageMatched||a.listing||/\.(pdf|xml|zip)($|\?)/i.test(a.url)||(a.feedDescription||'').length>90&&a.feedDescription!==a.title&&!/Headline only|No further details/.test(checkedBrief(a.title,a.feedDescription)[0]))continue
   status.enrichment.attempted++
   try{
    const page=await inspect(a,budget,now)
    if(!page.pageMatched||publisher(page.url)!==publisher(a.url)||page.dateConflict||Number.isFinite(page.time)&&Math.abs(page.time-a.time)>3600000||overlap(a.title,page.pageTitle)<.55||!(page.description||page.body)){
     status.enrichment.errors.push('Insufficient matching metadata');continue
    }
-   a.description=(page.description||page.body).slice(0,1200);status.enrichment.matched++
+   const detail=[page.description,page.body].filter(Boolean).map(x=>clean(x).slice(0,1200))
+    .find(x=>!a.title.toLowerCase().includes(x.toLowerCase())&&!/Headline only|No further details/.test(checkedBrief(a.title,x)[0]))
+   if(!detail){status.enrichment.errors.push('No usable excerpt');continue}
+   a.description=detail;status.enrichment.matched++
   }catch(e){status.enrichment.errors.push(reason(e))}
  }
  const probe=ready.find(a=>!a.pageMatched&&!a.listing&&a.feed)
@@ -631,6 +634,6 @@ async function cycle(env,ctx,now,expires){
   })
   if(ctx?.waitUntil)ctx.waitUntil(task);else await task
  }
- console.log(JSON.stringify({version:11.1,at:status.at,counts:outcome.record.hourly,fetches:status.fetches,errors:status.errors}))
+ console.log(JSON.stringify({version:11.3,at:status.at,counts:outcome.record.hourly,fetches:status.fetches,errors:status.errors}))
  return outcome.record
 }

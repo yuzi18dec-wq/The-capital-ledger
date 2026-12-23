@@ -49,7 +49,7 @@ with sync_playwright() as p:
   a.locator('#tools95 button').first.click()
   assert a.locator('#sourcepanel').is_visible()
   a.evaluate('''() => {
-    stories=[...['Acme — Board meeting on 28 December 2099','Other — Trading window closure','Acme issues ₹200 crore in debentures'].map((t,i)=>['Companies','Report | event=x'+i+' | tier=1 | published='+Date.now(),t,'Summary: '+t,'Risk: Unknown','NSE','https://www.nseindia.in/'+i])]
+    stories=[...['Acme — Board meeting on 28 December 2099','Other — Trading window closure','Acme issues ₹200 crore in debentures','Acme Nifty IPO ETF (544092) — NAV as on 21 December 2026'].map((t,i)=>['Companies','Report | event=x'+i+' | tier=1 | published='+Date.now(),t,'Summary: '+t,'Risk: Unknown','NSE','https://www.nseindia.in/'+i])]
     archive=[]
     intelligence.exchange={rows:[{ticker:'ACME',company:'Acme',price:100,change:2,asOf:new Date().toISOString()},{ticker:'ABC',company:'Other',price:99,change:-1,asOf:new Date().toISOString()}]}
     render()
@@ -67,7 +67,10 @@ with sync_playwright() as p:
   assert 'IIFL · -0.10%' in a.inner_text('#cards')
   assert all(x in a.inner_text('#cards') for x in ['Watchlist losers','Prices unavailable'])
   assert 'Missing' in a.inner_text('#cards') and 'Your watchlist' in a.inner_text('#cards')
-  go('All news');assert '3 stories' in count()
+  go('All news');assert '1 story' in count() and 'NAV as on' not in a.inner_text('#cards')
+  go('Watchlist');assert 'NAV as on' not in a.inner_text('#cards')
+  a.evaluate("preferences.watch=['BSE:544092'];render()")
+  assert 'NAV as on' in a.inner_text('#cards') and '1 story' in count()
   assert not errors,errors
   a.route('**/desk-review',lambda r:r.fulfill(path='review.html',content_type='text/html'))
   a.route('**/api/independent/status',lambda r:r.fulfill(status=502,content_type='text/html',body='<!doctype html>'))
