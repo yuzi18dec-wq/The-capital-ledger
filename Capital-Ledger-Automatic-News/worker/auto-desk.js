@@ -283,10 +283,17 @@ async function inspect(a,budget,now){
   timestampEvidence:[...info.timestampEvidence,...(a.feedTimes||[])],pageTitle:info.title,pageMatched:!!info.title,checkedAt:now}
 }
 // Keep whole entries, bound both input and retained text, disclose incomplete scans.
-export async function bse11(response,now,stats){
+export async function bse11(response,now,stats,cache={}){
  const reader=response.body.getReader(),decoder=new TextDecoder()
  let buf='',bytes=0,opened=false,done=false
- const rows=[]
+ const rows=[],seen=new Set()
+ // Limit how much enters the shared queue, independently of how far we read.
+ const finish=()=>{
+  rows.sort((a,b)=>a.rank-b.rank||b.time-a.time)
+  stats.deferredByFeed=Math.max(0,rows.length-200)
+  if(stats.deferredByFeed)stats.partial??='candidate limit'
+  return rows.slice(0,200).map(x=>x.item)
+ }
  Object.assign(stats,{rawItems:0,invalidItems:0,outsideRecovery:0,dateOnly:0,conflicts:0})
  try{
   while(!done){
@@ -304,20 +311,33 @@ export async function bse11(response,now,stats){
     const items=feedItems(item,'BSE announcements',now,counts)
     if(counts.rawItems!==1)throw Error('Malformed XML')
     for(const k in counts)stats[k]=(stats[k]||0)+counts[k]
-    rows.push(...items)
-    if(rows.length>=200||stats.rawItems>=4000){stats.partial='item limit';return rows}
+    for(const a of items){
+     a.feed=publisher(stats.url||'https://www.bseindia.com/')===publisher(a.url)
+     const prior=cache[keyOf(a)]
+     if(prior?.until>now&&prior.signature===fingerprint(a)){stats.cached=(stats.cached||0)+1;continue}
+     const id=a.url+'|'+a.title+'|'+a.time
+     if(seen.has(id)){stats.repeated=(stats.repeated||0)+1;continue}
+     seen.add(id)
+     const route=editorial(a.title,1,now-a.time)
+     if(Number.isFinite(a.time)&&a.time<now-WINDOW&&!route.main){
+      stats.outsideWindow=(stats.outsideWindow||0)+1;continue
+     }
+     const rank=a.time>now||a.feedConflict?4:!a.time?3:route.main?0:route.routine?2:1
+     rows.push({rank,time:a.time||0,item:a})
+    }
+    if(stats.rawItems>=4000){stats.partial='item limit';return finish()}
    }
    if(buf.length>150000)throw Error('Malformed BSE item')
   }
   if(!opened||!stats.partial&&(!/<\/rss>/i.test(buf)||/<item\b/i.test(buf)))throw Error('Invalid RSS')
-  return rows
+  return finish()
  }finally{await reader.cancel()}
 }
-async function fetchFeed([label,u],budget,now){
+async function fetchFeed([label,u],budget,now,cache){
  const {response,url:final}=await fetchSafe(u,budget)
  if(label==='BSE announcements'){
   const stats={name:label,http:response.status,at:iso(now),url:final}
-  const rows=await bse11(response,now,stats)
+  const rows=await bse11(response,now,stats,cache)
   for(const a of rows)a.feed=publisher(final)===publisher(a.url)
   return {rows,stats:{...stats,count:rows.length}}
  }
@@ -419,7 +439,7 @@ async function cycle(env,ctx,now,expires){
  const health=state?.health||{}
  const cache=Object.fromEntries(Object.entries(state?.cache||{}).filter(([,v])=>v.until>now))
  const budget={remaining:12}
- const status={at:iso(now),hour,mode:'V11.5 source-only',phase:'continuous',window:{start:iso(now-WINDOW),end:iso(now)},
+ const status={at:iso(now),hour,mode:'V11.5.1 source-only',phase:'continuous',window:{start:iso(now-WINDOW),end:iso(now)},
   sources:[],errors:[],rejections:{},queueInput:pending.length,merged:0,cached:0,attempts:0,pageRequests:0,
   newStories:0,accepted:[],market:prev?.market||{},tavily:prev?.tavily||null}
  // Scan four sources per tick within the same 12-request budget. The cursor advances only with a successful commit.
@@ -427,7 +447,7 @@ async function cycle(env,ctx,now,expires){
  const group=Array.from({length:4},(_,i)=>feeds[(cursor+i)%feeds.length]).map(([name,u])=>[
   name,name==='Financial Express'&&health[name]?.failures%2===1?'https://www.financialexpress.com/market/feed/':u])
  const incoming=[]
- const jobs=await Promise.allSettled(group.map(f=>health[f[0]]?.retryAt>now?null:fetchFeed(f,budget,now)))
+ const jobs=await Promise.allSettled(group.map(f=>health[f[0]]?.retryAt>now?null:fetchFeed(f,budget,now,cache)))
  for(const [i,r] of jobs.entries()){
   const name=group[i][0]
   if(r.status==='rejected'){

@@ -96,8 +96,16 @@ test('BSE reads past 1.5MB, distinguishes partial and broken feeds',async()=>{
  const rows=await bse11(new Response('<rss>'+item('16-Dec-2026 17:45:42').repeat(510)+now+'</rss>'),t,stats)
  assert.equal(rows.length,1);assert.equal(stats.outsideRecovery,510)
  const limited={}
- assert.equal((await bse11(new Response('<rss>'+now.repeat(201)+'</rss>'),t,limited)).length,200)
- assert.equal(limited.partial,'item limit')
+ assert.equal((await bse11(new Response('<rss>'+now.repeat(201)+'</rss>'),t,limited)).length,1)
+ assert.equal(limited.repeated,200)
+ const burst=Array.from({length:220},(_,i)=>now.replace('aa.pdf',i+'.pdf').replace('Company report','Trading window '+i)).join('')
+ const late=now.replace('Company report','Acme issues ₹500 crore in debentures')
+ const scan={}
+ const chosen=await bse11(new Response('<rss>'+burst+late+'</rss>'),t,scan)
+ assert.equal(scan.rawItems,221)
+ assert.equal(chosen.length,200)
+ assert.match(chosen[0].title,/debentures/)
+ assert.equal(scan.deferredByFeed,21)
  await assert.rejects(bse11(new Response('<rss>'+now),t,{}),/Invalid RSS/)
 })
 test('V11 live headline regressions and unchanged source records',()=>{
