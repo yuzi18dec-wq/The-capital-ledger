@@ -38,7 +38,7 @@ test('87 trusted backlog entries, freshest first, duplicate suppression, no stor
  assert.equal((await get('event-archive.json')).stories.length,87)
  assert.equal((await get('auto-v5-pending.json')).length,87)
  assert.deepEqual(await get('saved-stories/example.json'),[1])
- assert.equal(count.calls,6)
+ assert.equal(count.calls,12)
 })
 test('NSE PDF and XBRL publish immediately, current-hour cutoff, past boundary and future dates',async()=>{
  const {get,env,responses}=setup()
@@ -113,7 +113,7 @@ test('Tavily account or local cap prevents paid requests',async()=>{
   responses.set('https://api.tavily.com/usage',()=>Response.json({account:{plan_usage:provider?999:173,plan_limit:1000},key:{usage:123}}))
   const s=await runAuto(env,null,base)
   assert.equal(s.tavily.state,provider?'Usage guard':'Local cap')
-  assert.equal(count.calls,3)
+  assert.equal(count.calls,5)
  }
 })
 test('Official BSE release and NSE empty-link item retain provenance',async()=>{
@@ -293,4 +293,28 @@ test('production syndication pairs preserve revisions and dated operations',()=>
  assert.equal(add('International Gemological Institute acquisitions: IGI eyes more acquisitions after AGL deal, raises FY27 guidance - The Economic Times'),false)
  assert.equal(add('Money Market Operations as on December 11, 2026'),true)
  assert.equal(add('Money Market Operations as on December 12, 2026'),true)
+})
+
+import {balanceEdition} from '../worker/core.js'
+test('V11.5 keeps public news visible during a flood of watchlist notices',()=>{
+ const row=(i,title)=>['Companies','Report · 20 Dec 2026 | event=e'+i+' | published='+(base-i)+' | tier=1',title,'summary','impact','source',mint+i]
+ const bulk=Array.from({length:100},(_,i)=>row(i,'Issuer '+i+' Limited — Trading Window'))
+ const publicNews=Array.from({length:75},(_,i)=>row(100+i,'Issuer '+i+' issues ₹500 crore in debentures'))
+ const archive=[...bulk,...publicNews]
+ const front=balanceEdition(bulk,archive,{})
+ assert.equal(front.length,100)
+ assert.equal(front.filter(x=>x[2].includes('debentures')).length,60)
+ assert.equal(new Set(front.map(x=>x[6])).size,100)
+ assert.equal(archive.length,175)
+})
+test('V11.5 publishes market news before a newer routine backlog without losing filings',async()=>{
+ const {get,put,env}=setup()
+ const rows=Array.from({length:45},(_,i)=>({title:'Acme '+i+' Limited — Financial results',url:mint+i,feed:true,label:'Mint',time:base-1000-i,queuedAt:base-1000}))
+ rows.push({...rows[0],title:'Acme issues ₹500 crore in debentures',time:base-60000,url:mint+'debt'})
+ await put('auto-v5-pending.json',rows)
+ const first=await runAuto(env,null,base)
+ assert.equal(first.accepted[0].url,mint+'debt')
+ assert.equal(first.deferredCandidates,6)
+ await runAuto(env,null,base+300000)
+ assert.equal((await get('event-archive.json')).stories.length,46)
 })

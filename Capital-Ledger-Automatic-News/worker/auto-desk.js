@@ -419,12 +419,12 @@ async function cycle(env,ctx,now,expires){
  const health=state?.health||{}
  const cache=Object.fromEntries(Object.entries(state?.cache||{}).filter(([,v])=>v.until>now))
  const budget={remaining:12}
- const status={at:iso(now),hour,mode:'V11.4 source-only',phase:'continuous',window:{start:iso(now-WINDOW),end:iso(now)},
+ const status={at:iso(now),hour,mode:'V11.5 source-only',phase:'continuous',window:{start:iso(now-WINDOW),end:iso(now)},
   sources:[],errors:[],rejections:{},queueInput:pending.length,merged:0,cached:0,attempts:0,pageRequests:0,
   newStories:0,accepted:[],market:prev?.market||{},tavily:prev?.tavily||null}
- // Two feeds per tick. The cursor advances only with a successful commit.
+ // Scan four sources per tick within the same 12-request budget. The cursor advances only with a successful commit.
  const cursor=state?.cursor||0
- const group=[feeds[cursor],feeds[(cursor+1)%feeds.length]].map(([name,u])=>[
+ const group=Array.from({length:4},(_,i)=>feeds[(cursor+i)%feeds.length]).map(([name,u])=>[
   name,name==='Financial Express'&&health[name]?.failures%2===1?'https://www.financialexpress.com/market/feed/':u])
  const incoming=[]
  const jobs=await Promise.allSettled(group.map(f=>health[f[0]]?.retryAt>now?null:fetchFeed(f,budget,now)))
@@ -511,7 +511,16 @@ async function cycle(env,ctx,now,expires){
  status.tierCounts=[1,2,3].map(tier=>({tier,queued:all.filter(a=>a.tier===tier).length}))
  status.rawItems=status.sources.reduce((n,r)=>n+r.rawItems,0)
  status.outsideRecovery=status.sources.reduce((n,r)=>n+r.outsideRecovery,0)
- ready.sort((a,b)=>(b.time||0)-(a.time||0)||a.tier-b.tier)
+ // Do not let a bulk release consume every publication slot.
+ const rank=new Map(ready.map(a=>{
+  const r=editorial(a.title,a.tier,now-a.time)
+  return [a,r.main?0:r.routine?2:1]
+ }))
+ ready.sort((a,b)=>rank.get(a)-rank.get(b)||(b.time||0)-(a.time||0)||a.tier-b.tier)
+ // Give deferred stories a chance on the next tick even on a busy day.
+ const heldReady=ready.filter(a=>a.v10Ready).slice(0,8)
+ if(heldReady.length)ready.splice(0,ready.length,...ready.filter(a=>!heldReady.includes(a)))
+ ready.splice(12,0,...heldReady)
  status.candidates=all.length
  status.health=health
  status.linkCheck=prev?.linkCheck
@@ -615,7 +624,7 @@ async function cycle(env,ctx,now,expires){
   record.coverage.overdue=feeds.map(f=>f[0]).filter(k=>!(Date.parse(record.coverage.lastChecked[k])>now-2*HOUR))
   if(record.coverage.overdue.length)record.state=record.state.replace('Checked','Degraded')
   await tx.BUCKET.put('v102-quality/'+date,JSON.stringify(daily))
-  await tx.BUCKET.put(STATE,JSON.stringify({pending:carry,health,cache:committedCache,evidence:waiting,cursor:(cursor+2)%feeds.length}))
+  await tx.BUCKET.put(STATE,JSON.stringify({pending:carry,health,cache:committedCache,evidence:waiting,cursor:(cursor+group.length)%feeds.length}))
   await tx.BUCKET.put(STATUS,JSON.stringify(record))
   if(accepted.length)await tx.BUCKET.put('v10-publications/'+now+'-'+crypto.randomUUID(),JSON.stringify(accepted))
   return {record,staged}
@@ -634,6 +643,6 @@ async function cycle(env,ctx,now,expires){
   })
   if(ctx?.waitUntil)ctx.waitUntil(task);else await task
  }
- console.log(JSON.stringify({version:11.4,at:status.at,counts:outcome.record.hourly,fetches:status.fetches,errors:status.errors}))
+ console.log(JSON.stringify({version:11.5,at:status.at,counts:outcome.record.hourly,fetches:status.fetches,errors:status.errors}))
  return outcome.record
 }

@@ -81,4 +81,21 @@ with sync_playwright() as p:
   assert not errors,errors
   print('PASS',w,'mocked dashboard, navigation, filters and 502 HTML response')
   a.close()
+ # Hold the archive until the edition is visible. Then simulate a failed refresh.
+ a=b.new_page()
+ a.set_default_timeout(4000)
+ pending=[]
+ a.route('**/*',route)
+ a.route('**/api/archive',lambda r:pending.append(r))
+ a.goto('https://test/',wait_until='domcontentloaded')
+ a.locator('#deskStrip').get_by_text('All news',exact=True).click()
+ a.wait_for_function("document.querySelector('#count').innerText.includes('12 stories')")
+ assert pending
+ pending.pop().fulfill(json=data['/api/archive'])
+ a.wait_for_function("document.querySelector('#count').innerText.includes('63 stories')")
+ a.route('**/api/archive',lambda r:r.fulfill(status=503,body='Unavailable'))
+ a.locator('#refresh').click()
+ a.wait_for_function("document.querySelector('#count').innerText.includes('Archive unavailable')")
+ assert '63 stories' in a.inner_text('#count')
+ print('PASS delayed archive, immediate edition, cached history during HTTP 503')
  b.close()

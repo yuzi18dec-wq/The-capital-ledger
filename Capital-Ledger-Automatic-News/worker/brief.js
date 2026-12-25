@@ -277,7 +277,9 @@ export function editorial(title, tier=2, age=0){
  const filing=/\s[—–]\s/.test(title)
  const administrative=filing&&(/\b(?:l[o]dr|regulation[s]?|reg \d+|insider trading|closure of (?:the )?window|units? allotted for|intimation|enclosed|compliance|daily buyback|scrutini[sz]er)\b/i.test(t)||/^(?:updates?|general updates?|press release|[.\s]+)$/i.test(subject))
  const routine=filing&&/\b(?:daily buyback|buyback daily|daily report on buyback)\b/i.test(t)&&!urgent&&!correction||(notice||administrative)&&!correction&&!urgent&&!decision&&!funding
- const broad=/\b(?:inflation|gdp|monetary policy|rate (?:cut|hike)|interest rates?|tariffs?|sanctions?|fiscal deficit|union budget|central bank|federal reserve|rbi|sebi|currency|rupee|crude oil|brent|nifty|sensex|nasdaq|treasury yields?)\b/i.test(t)
+ const marketEvent=!filing&&/\b(?:cyber ?attacks?|cybersecurity breach|data breach|institutional capital|institutional inflows?|bond yields?|market crash|capital inflows?|capital outflows?|bank deposits?|banking crisis|fpi flows?|fii flows?|foreign investment|gold prices?|silver prices?|oil prices?|policy rates?|central banks?|export curbs?|import duties|customs duty|monetary easing|liquidity injection|margin squeeze)\b/i.test(t)
+ const investment=!filing&&/(?:₹|\$|\b(?:rs\.?|usd|inr)\s*)\s*[\d,.]+/i.test(t)&&/\b(?:investments?|invests?|expansion|plants?|funds?|orders?|contracts?|projects?)\b/i.test(t)
+ const broad=marketEvent||investment||/\b(?:inflation|gdp|monetary policy|rate (?:cut|hike)|interest rates?|tariffs?|sanctions?|fiscal deficit|union budget|central bank|federal reserve|rbi|sebi|currency|rupee|crude oil|brent|nifty|sensex|nasdaq|treasury yields?)\b/i.test(t)
  const results=/\b(?:earnings|profits?|losses|sales|revenues?|financial results|guidance|credit rating|margin[s]?|exports?|imports?|production|funding|stake sale|stake in|ceo resign\w*)\b/i.test(t)
  const commentary=/\b(?:stocks? to buy|why you should|how to|top picks|should you|price target|multibagger|explained|preview|what to expect|blueprint|case study|lessons from)\b/i.test(t)
  const impact=routine?0:urgent||funding||decision?30:broad||results?25:10
