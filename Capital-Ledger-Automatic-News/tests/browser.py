@@ -49,14 +49,16 @@ with sync_playwright() as p:
   a.locator('#tools95 button').first.click()
   assert a.locator('#sourcepanel').is_visible()
   a.evaluate('''() => {
-    stories=[...['Acme — Board meeting on 28 December 2099','Other — Trading window closure','Acme issues ₹200 crore in debentures','Acme Nifty IPO ETF (544092) — NAV as on 21 December 2026'].map((t,i)=>['Companies','Report | event=x'+i+' | tier=1 | published='+Date.now(),t,'Summary: '+t,'Risk: Unknown','NSE','https://www.nseindia.in/'+i])]
+    stories=[...['Acme — Board meeting on 28 December 2099','Other — Trading window closure','Acme issues ₹200 crore in debentures','Acme — Acquisition','Acme — Acquisition (including agreement to acquire)-XBRL','Acme — Quarterly financial results','Elsewhere — Acquisition','Acme Nifty IPO ETF (544092) — NAV as on 21 December 2026'].map((t,i)=>['Companies','Report | event=x'+i+' | tier=1 | published='+Date.now(),t,'Summary: '+t,'Risk: Unknown','NSE','https://www.nseindia.in/'+i])]
     archive=[]
     intelligence.exchange={rows:[{ticker:'ACME',company:'Acme',price:100,change:2,asOf:new Date().toISOString()},{ticker:'ABC',company:'Other',price:99,change:-1,asOf:new Date().toISOString()}]}
     render()
   }''')
   assert '1 story' in count() and 'debentures' in a.inner_text('#cards'),count()
   go('Briefing');assert 'debentures' in a.inner_text('#cards')
-  go('Watchlist');assert '2 stories' in count()
+  assert 'Acquisition' not in a.inner_text('#cards') and 'Quarterly financial results' not in a.inner_text('#cards')
+  go('Watchlist');assert '4 stories' in count(),count()
+  assert 'Elsewhere' not in a.inner_text('#cards') and 'Quarterly financial results' in a.inner_text('#cards')
   go('Calendar');assert '2099-12-28' in a.inner_text('#cards')
   a.evaluate("preferences.watch=['Other','Acme','Missing','NSE:IIFL']; intelligence.exchange.rows.push({ticker:'IIFL',company:'IIFL',price:100,change:-0.1,asOf:new Date().toISOString()})")
   go('Movers');assert '+2.00%' in a.inner_text('#cards') and '-1.00%' not in a.inner_text('#cards')

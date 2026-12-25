@@ -87,7 +87,7 @@ test('V11 routing for debt, notices and substantive decisions',()=>{
  }
  assert.ok(financial({title:'Acme issues NCDs',tier:2}))
  assert.equal(editorial('How to invest in bonds').main,false)
- assert.equal(editorial('Acme posts profit of ₹20 crore').score,87)
+ assert.equal(editorial('Acme posts profit of ₹20 crore').main,false)
 })
 test('BSE reads past 1.5MB, distinguishes partial and broken feeds',async()=>{
  const t=Date.parse('2026-12-20T12:20:00Z')
@@ -119,4 +119,14 @@ test('11.1 routine versus material examples',()=>{
  const [summary,impact]=checkedBrief('Why small-cap renewable energy stock snapped 7-day losing streak, jumps 9% despite Sensex, Nifty fall? Target, returns')
  assert.match(impact,/outperformed both benchmarks/)
  assert.match(summary,/rose 9%.*7-day losing streak/)
+})
+
+test('V11.4 personal filings override ranking and funding signals',()=>{
+ for(const t of ['Elgi Rubber Company Limited — Acquisition','Somany Ceramics Limited — Acquisition (including agreement to acquire)-XBRL','Max Estates — Update-Acquisition','BF Utilities Ltd (532430) — Results_Unaudited Consolidated financial Results_for quarter ended 30/06/2026','Acme Q3 FY27 results: profit rises 20%','Acme acquires Beta for ₹100 crore','Acme posts net profit of Rs 100 crore','Acme issues bonds to acquire Beta','Acme — Intimation pursuant to Regulation 57 of SEBI (LODR)','Acme — Report on daily buyback of shares']){
+  for(const tier of [1,2,3]){
+   const r=editorial(t,tier)
+   assert.ok(!r.main&&r.routine,t)
+  }
+ }
+ assert.ok(editorial('Acme issues ₹500 crore in secured debentures',1).main)
 })

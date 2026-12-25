@@ -64,12 +64,22 @@ export class LedgerEvents {
     if(kind&&(kind!=='contract'||counterparty))action=[hit[1],kind,facts,counterparty||'',stages].join('|')
    }
   }
+  // Group exchange wrappers within a single IST day. Keep the disclosure text,
+  // amounts, reporting period, revisions and instrument references in the body.
+  const split=s[2].normalize('NFKC').toLowerCase().split(/\s+[—–]\s+/)
+  if(day&&split.length===2){
+   const issuer=split[0].replace(/\s*\(\d{5,9}\)\s*$/,'').replace(/(?:\s+limited|\s+ltd\.?)(?:-\$)?$/,'').trim()
+   const subject=split[1].replace(/\s*[-–]?\s*xbrl\s*$/,'').replace(/^acquisition\s*\(including agreement to acquire\)$/,'acquisition').replace(/[\s_]+/g,' ').replace(/[. ]+$/,'').trim()
+   if(issuer&&subject&&(/^(?:acquisition|alteration of capital and fund raising|trading window)$/.test(subject)||/\b(?:regulation|intimation|financial results|compliance|insider trading|meeting|trading window|nav)\b/.test(subject))){
+    action=['filing',day,issuer,subject].join('|')
+   }
+  }
   const entry={action,pub,row:s,id,day,path,title,facts,stages,tokens,recurring}
   this.memo.set(s,entry)
   return entry
  }
  matches(a,b){
-  if(a.action&&a.action===b.action&&Math.abs(a.pub-b.pub)<=86400000)return true
+  if(a.action&&a.action===b.action&&(a.action.startsWith("filing|")||Math.abs(a.pub-b.pub)<=86400000))return true
   const samePath=a.path&&a.path===b.path
   if(a.stages!==b.stages||a.facts!==b.facts)return false
   if(a.day!==b.day){
