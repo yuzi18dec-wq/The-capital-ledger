@@ -1,0 +1,36 @@
+import {test} from 'node:test'
+import assert from 'node:assert/strict'
+import {editorial,financial} from '../worker/brief.js'
+import {LedgerEvents} from '../worker/events.js'
+const now=Date.parse('2026-12-26T09:05:00Z')
+test('Production-shaped NSE/BSE disclosures collapse, keeping substantive revisions and other issuers',()=>{
+ const pairs=[
+ ['Cyber Media (India) Limited','Cyber Media India Ltd (532640)','This is to inform that the trading window for dealing in Company securities shall remain closed till declaration of financial results.'],
+ ['Somi Conveyor Beltings Limited','Somi Conveyor Beltings Ltd (533001)','Intimation of Closure of Trading Window.'],
+ ['Denta Water and Infra Solutions Limited','Denta Water and Infra Solutions Ltd (544345)','Trading Window Closure.'],
+ ['Ivalue Infosolutions Limited','Ivalue Infosolutions Ltd (544523)','iValue Infosolutions Limited has informed the Exchange regarding the Trading Window closure pursuant to SEBI Regulations, 2015'],
+ ['Alpa Laboratories Limited','Alpa Laboratories Ltd (532878)','Intimation of Closure of Trading Window with effect from Friday, 01st January, 2027.'],
+ ['Paras Petrofils Limited','Paras Petrofils Ltd (521246)','Intimation for closure of trading window'],
+ ['Health X Platform Limited','Health X Platform Ltd (533259)','Please find attached the intimation of closure of trading window.'],
+ ['Kaushalya Infrastructure Development Corporation Limited','Kaushalya Infrastructure Development Corporation Ltd (532925)','Please find intimation w.r.t Closure of Trading Window']
+ ]
+ let i=0;const story=(t,stamp=now)=>['Companies','News | event=test'+ ++i+' | published='+stamp,t,'','','','https://example.test/'+i]
+ const index=new LedgerEvents()
+ for(const [a,b,subject] of pairs){
+  assert.ok(index.add(story(a+' — Trading Window-XBRL')),a)
+  assert.equal(index.add(story(b+' — '+subject)),false,b)
+  assert.ok(index.add(story(a+' — Revised Trading Window')),a)
+  assert.ok(index.add(story(a+' — Reopening of Trading Window')),a)
+  assert.ok(index.add(story(a+' — Trading Window-XBRL',now+86400000)),a)
+ }
+})
+test('Materiality is independent of source credibility; routine and unwanted topics never surface on the main dashboard',()=>{
+ const main=['Grasim Industries plans to raise up to ₹1,380 crore from ADB via NCD issue','PG Electroplast Limited — Commencement of commercial production/operations','K&R Rail Engineering Ltd (514360) — Auditor ResignatioN Disclsoure','UltraTech Cement gets ₹42 crore GST relief, but faces ₹3.33 crore interest and penalty','RBI issues new liquidity rules for banks','Acme wins ₹250 crore contract from Indian Railways','Nifty falls 2% amid rising bond yields','Acme Ltd — Issue of secured debentures','SoftBank hits pause on SB Energy IPO']
+ const routine=['Bandhan S&P BSE SENSEX ETF (540154) — Declaration of MF NAV as on 18th December 2026','Vineet Laboratories Limited — Clarification - Financial Results','Idbi Capital Markets & Securities Limited — Credit rating','Acme Ltd — Board meeting to consider issue of bonds','Acme Ltd — General Updates','Acme Ltd — Alteration Of Capital and Fund Raising-XBRL','Acme Ltd — Refer the attached document','Acme announces acquisitions','Acme Q3 results profit rises 20%','Acme Ltd — Postal ballot voting results']
+ const excluded=['Stock to buy under ₹100: Up 65% in 6 months! Highway Infra share retraces 14% from 52-week high; opportunity to buy?','This 21-year-old targets Rs 50 lakh in 10 years through mutual fund SIPs gold, silver ETFs and stocks. Is the portfolio on track?','Worst Nifty losers of 2026: Infosys, HDFC Bank, 8 others that dragged the benchmark lower. See full list','Banks report cyberattack incidents: What you can do','Man arrested for carrying liquor on train','Politician visits temple','Cricket team wins final','How to invest in bonds']
+ for(const tier of [1,2,3]){
+  for(const t of main)assert.ok(editorial(t,tier).main&&financial({title:t,tier}),t)
+  for(const t of routine)assert.ok(editorial(t,tier).routine&&!editorial(t,tier).public,t)
+  for(const t of excluded)assert.ok(editorial(t,tier).excluded&&!financial({title:t,tier}),t)
+ }
+})
