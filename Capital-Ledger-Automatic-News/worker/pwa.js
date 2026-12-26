@@ -1,4 +1,6 @@
 import {editorial} from './brief.js'
+// The Worker bundler may add __name inside serialized functions. Scope an identity helper to the browser copy.
+const browserFunction=fn=>'(()=>{const __name=x=>x;return ('+fn.toString()+')})()'
 // Only application assets are public. The offline reader contains no user content.
 const assets=new Set(['/manifest.webmanifest','/ledger-sw.js','/ledger-icon.svg','/ledger-icon-192.png','/ledger-icon-512.png'])
 async function vault(password,edition,storage=localStorage){
@@ -39,7 +41,7 @@ const reader=`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="v
 <h1>The Capital Ledger</h1><strong>Offline · No live updates</strong><p id="status" role="status">If you saved an edition on this device, enter its offline passphrase.</p>
 <form id="unlock"><input id="key" type="password" required autocomplete="off" placeholder="Offline passphrase" aria-label="Offline passphrase"><button>Unlock</button></form>
 <a href="/">Reconnect</a> <button id="lock">Lock</button> <button id="remove">Delete copy</button><section id="rows"></section>
-<script>const editorial=(${editorial.toString()});(${offlineSource})(${vault.toString()})</script></html>`
+<script>const editorial=${browserFunction(editorial)};(${offlineSource})(${browserFunction(vault)})</script></html>`
 const appSource=String.raw`function app(vault){
  const get=id=>document.getElementById(id)
  const install=get('install96'),modal=get('app96'),msg=get('msg96'),pass=get('pass96')
@@ -93,10 +95,10 @@ const appSource=String.raw`function app(vault){
 }
 `
 export function decorate(page){
- page=page.replace('function route11(',()=>editorial.toString()+'\nfunction route11(')
+ page=page.replace('function route11(',()=>'const editorial='+browserFunction(editorial)+';\nfunction route11(')
  const desks='<nav id="deskStrip" aria-label="Main desks"></nav>'
  if(page.includes(desks)&&page.includes('<div class="headerlinks">'))page=page.replace(desks,'').replace('<div class="headerlinks">',desks+'<div class="headerlinks">')
- return page.replace(/<div class="kicker">HOURLY EDITION[^<]*<\/div>/,'').replace('Signed in as ', 'V11.5.3 · Signed in as ').replace('V9.5','V11').replace('<div id="tools95"></div>', '<div class="readerTools"><div id="tools95"></div><button id="install96">Install app</button></div><p id="offline96" hidden>Offline · Previously loaded news may be outdated.</p>').replace('</body>',()=>`
+ return page.replace(/<div class="kicker">HOURLY EDITION[^<]*<\/div>/,'').replace('Signed in as ', 'V11.5.4 · Signed in as ').replace('V9.5','V11').replace('<div id="tools95"></div>', '<div class="readerTools"><div id="tools95"></div><button id="install96">Install app</button></div><p id="offline96" hidden>Offline · Previously loaded news may be outdated.</p>').replace('</body>',()=>`
 <style>#install96,#app96 button{background:#13644e;color:white;border:none;border-radius:8px;font:600 14px system-ui;padding:10px 14px}#install96{margin:8px 0}#app96{color:var(--ink);background:var(--paper);border:1px solid var(--line);border-radius:16px;width:min(480px,92vw);max-height:88vh;padding:22px}#app96::backdrop{background:#091c20aa}#app96 input{display:block;width:100%;padding:12px;margin:10px 0;font-size:16px}#app96 button{margin:4px 0}#close96{float:right}#msg96{font-weight:600}</style>
 <style>
 :root{--bg:#f5f6f8;--paper:#fff;--ink:#181c20;--muted:#59616a;--green:#00694f;--soft:#e3f4ec;--line:#dfe3e7;--subtle:#edf0f2;--rail:#e6e9ec;--lift:0 2px 5px #1423300b,0 9px 28px #14233005}
@@ -186,7 +188,7 @@ body :is(button,a,summary,select,input):focus-visible{outline:3px solid var(--gr
 <dialog id="app96" aria-label="App settings"><button id="close96">Close</button><h2>The Capital Ledger</h2><p id="guide96"></p><button id="native96" hidden>Install now</button>
 <h3>Offline edition</h3><p>Save the current news edition on a personal device. Use a separate passphrase of at least 12 characters. It cannot be recovered. One encrypted copy per browser remains until replaced, deleted or signed out here. Account suspension cannot remotely erase it.</p>
 <input id="pass96" type="password" autocomplete="new-password" placeholder="New offline passphrase" aria-label="New offline passphrase"><button id="save96">Save edition</button> <button id="erase96">Delete copy</button><p role="status" id="msg96"></p></dialog>
-<script>;(${appSource})(${vault.toString()})</script></body>`)
+<script>;(${appSource})(${browserFunction(vault)})</script></body>`)
 }
 export async function appAsset(req,core,env,ctx){
  const path=new URL(req.url).pathname
