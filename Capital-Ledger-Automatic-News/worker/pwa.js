@@ -27,7 +27,7 @@ const offlineSource=String.raw`function offline(vault){
    const d=await vault(el('key').value)
    lock();el('unlock').hidden=true
    el('status').textContent='Offline edition saved '+new Date(d.at).toLocaleString()+' · Updates unavailable'
-   for(const row of d.rows.filter(r=>!editorial(r[1]).routine))for(const [tag,text] of [['small',row[0]],['h2',row[1]],['p',row[2]],['small',row[3]],['hr','']]){
+   for(const row of d.rows.filter(r=>editorial(r[1]).public))for(const [tag,text] of [['small',row[0]],['h2',row[1]],['p',row[2]],['small',row[3]],['hr','']]){
     const node=document.createElement(tag);node.textContent=text;el('rows').append(node)
    }
   }catch{el('status').textContent='No readable copy. Check the offline passphrase or reconnect.'}
@@ -74,7 +74,7 @@ const appSource=String.raw`function app(vault){
    const res=await fetch('/api/edition',{cache:'no-store'})
    if(!res.ok)throw Error()
    const edition=await res.json()
-   const rows=uniqueRows(edition.stories.filter(s=>!editorial(s[2]).routine)).slice(0,100).map(s=>[s[0],s[2],s[3],s[5]])
+   const rows=uniqueRows(edition.stories.filter(s=>editorial(s[2]).public)).slice(0,100).map(s=>[s[0],s[2],s[3],s[5]])
    if(!rows.length||!navigator.serviceWorker.controller)throw Error()
    await vault(secret,{at:Date.now(),rows},{setItem(k,v){if(epoch!==generation)throw Error();localStorage.setItem(k,v)}})
    msg.textContent='Saved '+rows.length+' stories. Open the app offline to unlock them.'
@@ -96,7 +96,7 @@ export function decorate(page){
  page=page.replace('function route11(',()=>editorial.toString()+'\nfunction route11(')
  const desks='<nav id="deskStrip" aria-label="Main desks"></nav>'
  if(page.includes(desks)&&page.includes('<div class="headerlinks">'))page=page.replace(desks,'').replace('<div class="headerlinks">',desks+'<div class="headerlinks">')
- return page.replace(/<div class="kicker">HOURLY EDITION[^<]*<\/div>/,'').replace('Signed in as ', 'V11.5 · Signed in as ').replace('V9.5','V11').replace('<div id="tools95"></div>', '<div class="readerTools"><div id="tools95"></div><button id="install96">Install app</button></div><p id="offline96" hidden>Offline · Previously loaded news may be outdated.</p>').replace('</body>',()=>`
+ return page.replace(/<div class="kicker">HOURLY EDITION[^<]*<\/div>/,'').replace('Signed in as ', 'V11.5.3 · Signed in as ').replace('V9.5','V11').replace('<div id="tools95"></div>', '<div class="readerTools"><div id="tools95"></div><button id="install96">Install app</button></div><p id="offline96" hidden>Offline · Previously loaded news may be outdated.</p>').replace('</body>',()=>`
 <style>#install96,#app96 button{background:#13644e;color:white;border:none;border-radius:8px;font:600 14px system-ui;padding:10px 14px}#install96{margin:8px 0}#app96{color:var(--ink);background:var(--paper);border:1px solid var(--line);border-radius:16px;width:min(480px,92vw);max-height:88vh;padding:22px}#app96::backdrop{background:#091c20aa}#app96 input{display:block;width:100%;padding:12px;margin:10px 0;font-size:16px}#app96 button{margin:4px 0}#close96{float:right}#msg96{font-weight:600}</style>
 <style>
 :root{--bg:#f5f6f8;--paper:#fff;--ink:#181c20;--muted:#59616a;--green:#00694f;--soft:#e3f4ec;--line:#dfe3e7;--subtle:#edf0f2;--rail:#e6e9ec;--lift:0 2px 5px #1423300b,0 9px 28px #14233005}
