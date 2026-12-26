@@ -177,9 +177,19 @@ export function articleInfo(html,host=''){
  if(!dates.length&&standalone.length===1&&/<article\b/i.test(html)&&!standalone[0].class&&!standalone[0].itemprop&& !/updated|modified/i.test(html.slice(Math.max(0,html.indexOf('<time')-60),html.indexOf('<time'))))add('article:time',standalone[0].datetime)
  const good=dates.filter(Number.isFinite),conflict=good.length>1&&Math.max(...good)-Math.min(...good)>300000;return {title,time:good.length&&!conflict?Math.min(...good):NaN,dateConflict:conflict,days:[...new Set(days)],timestampEvidence,description,author,body:body.slice(0,12000)};
 }
-async function search(env,now,primary,health,usage){
- const hour=Math.floor(now/3600000); const q=primary?QUERIES[Math.floor(hour/4)%QUERIES.length]:["India corporate earnings acquisitions orders capital raising IPO actual announcements","India economy RBI SEBI fiscal policy trade inflation banking actual developments","Global economy central banks trade sanctions earnings financial markets actual developments"][hour%3];
- const domains=(primary?PRIMARY:GROUPS[Math.floor(hour/3)%GROUPS.length]).filter(h=>!(health['host:'+h]?.retryAt>now));
+export function searchPlan(now,health={}){
+ const hour=Math.floor(now/HOUR),primary=hour%4===0
+ const degraded=[['Moneycontrol','moneycontrol.com'],['Financial Express','financialexpress.com']].filter(([name])=>health[name]?.failures>0).map(([,host])=>host)
+ // Repurpose one already-budgeted Indian news search; do not add a second search.
+ const fallback=!primary&&hour%4===1&&degraded.length>0
+ const query=fallback?'India latest corporate market economy RBI SEBI material financial news':primary?QUERIES[Math.floor(hour/4)%QUERIES.length]:["India corporate earnings acquisitions orders capital raising IPO actual announcements","India economy RBI SEBI fiscal policy trade inflation banking actual developments","Global economy central banks trade sanctions earnings financial markets actual developments"][hour%3]
+ const domains=(fallback?[...degraded,'business-standard.com','livemint.com','economictimes.indiatimes.com']:primary?PRIMARY:GROUPS[Math.floor(hour/3)%GROUPS.length]).filter(h=>!(health['host:'+h]?.retryAt>now))
+ return {primary,query,domains,fallback: fallback?degraded.filter(h=>domains.includes(h)):[]}
+}
+async function search(env,now,health,usage){
+ const {primary,query:q,domains,fallback}=searchPlan(now,health)
+ usage.fallbackDomains=fallback
+ usage.searchDomains=domains
  if(!domains.length)throw Error('No active search domains');
  const r=await fetch('https://api.tavily.com/search',{method:'POST',redirect:'error',headers:{Authorization:'Bearer '+env.TAVILY_API_KEY,'Content-Type':'application/json'},body:JSON.stringify({query:q,topic:primary?'general':'news',time_range:'day',include_published_date:true,include_usage:true,search_depth:'basic',auto_parameters:false,max_results:15,include_domains:domains,include_answer:false,include_raw_content:false}),signal:AbortSignal.timeout(18000)});
  if(!r.ok){await r.body?.cancel();throw Error('Tavily HTTP '+r.status)}
@@ -351,7 +361,7 @@ async function fetchFeed([label,u],budget,now,cache){
  for(const a of rows)a.feed=publisher(final)===publisher(a.url)
  return {rows,stats:{...stats,count:rows.length}}
 }
-async function tavily(env,now,status,budget){
+async function tavily(env,now,status,budget,health){
  const hour=Math.floor(now/HOUR),month=iso(now).slice(0,7)
  const usage={hour,month,reserved:0,credits:null,at:iso(now)}
  status.tavily=usage
@@ -377,7 +387,7 @@ async function tavily(env,now,status,budget){
   if(!await reserveSearch(env,now)){usage.state='Local cap';status.errors.push('Tavily local cap');return []}
   usage.reserved=1;usage.state='Reserved';await save()
   budget.remaining--
-  const items=await search(env,now,hour%4===0,{},usage)
+  const items=await search(env,now,health,usage)
   usage.results=items.length;usage.state=usage.credits===1?'Reported':'Check provider usage'
   if(usage.credits!==1)status.errors.push(usage.state)
   return items
@@ -439,7 +449,7 @@ async function cycle(env,ctx,now,expires){
  const health=state?.health||{}
  const cache=Object.fromEntries(Object.entries(state?.cache||{}).filter(([,v])=>v.until>now))
  const budget={remaining:12}
- const status={at:iso(now),hour,mode:'V11.5.1 source-only',phase:'continuous',window:{start:iso(now-WINDOW),end:iso(now)},
+ const status={at:iso(now),hour,mode:'V11.5.2 free-tier guardrails',phase:'continuous',window:{start:iso(now-WINDOW),end:iso(now)},
   sources:[],errors:[],rejections:{},queueInput:pending.length,merged:0,cached:0,attempts:0,pageRequests:0,
   newStories:0,accepted:[],market:prev?.market||{},tavily:prev?.tavily||null}
  // Scan four sources per tick within the same 12-request budget. The cursor advances only with a successful commit.
@@ -458,7 +468,7 @@ async function cycle(env,ctx,now,expires){
    delete health[name];status.sources.push(r.value.stats);incoming.push(...r.value.rows)
   }else status.errors.push(name+' cooling down')
  }
- if(status.tavily?.hour!==hour&&budget.remaining>=2)incoming.push(...await tavily(env,now,status,budget))
+ if(status.tavily?.hour!==hour&&budget.remaining>=2)incoming.push(...await tavily(env,now,status,budget,health))
  // Rotate exchange observations independently, retaining the last good snapshot on failure.
  const expand=prev?.market?.equities?.result===50&&budget.remaining>=5
  if(env.AUTO_MARKET!=='false'&&(slot%3===1||expand)&&budget.remaining>=2){
@@ -580,37 +590,42 @@ async function cycle(env,ctx,now,expires){
  const outcome=await atomic(env,async tx=>{
   if(Date.now()>=Number(expires))throw Error('Expired lease')
   const record=structuredClone(status),carry=next.slice(),committedCache={...cache}
-  const archive=await archiveRead(tx),edition=await read(tx)
-  const rows=[...archive.stories,...(edition?.stories||[]),...await readJSON(tx,'expired-event-index-v1.json',[])]
-  const published=new LedgerEvents(rows)
-  const titles=new Set(),events=new Set(),links=new Set()
-  for(const s of rows){
-   titles.add(newsKey(s[2],dateOf(s)))
-   events.add(meta(s).event)
-   links.add(s[6]+'|'+dateOf(s)+'|'+norm(s[2]))
-  }
-  const aliases=new Set(rows.map(alias).filter(Boolean))
-  const fresh=[],accepted=[],clusters=new Map()
-  for(const candidate of ready){
-   if(!financial(candidate))continue
-   const id=newsKey(candidate.title,dateTag(candidate.releaseDay||ist(candidate.time)))
-   if(!clusters.has(id))clusters.set(id,new Set())
-   clusters.get(id).add(candidate.url)
-  }
+  // Cheap filter before any archive read or full-text identity work.
+  const eligible=[]
   for(const a of ready){
-   if(a.confirm&&rows.some(s=>s[6]===a.confirm.url||s[6]===a.url)){bump(record.rejections,'Duplicate');continue}
    const mark=()=>{committedCache[keyOf(a)]={until:now+WINDOW,signature:fingerprint(a)}}
    if(!financial(a)){mark();bump(record.rejections,'Off topic');continue}
    if(directory(a.url)&&!a.listing){mark();bump(record.rejections,'Directory without listing');continue}
-   const day=a.releaseDay||ist(a.time)
-   const titleKey=newsKey(a.title.slice(0,900),dateTag(day).toLowerCase())
+   eligible.push({a,s:makeStory(a,now,a.confirm),mark})
+  }
+  const rows=eligible.length?[...(await archiveRead(tx)).stories,...((await read(tx))?.stories||[]),...await readJSON(tx,'expired-event-index-v1.json',[])]:[]
+  const titles=new Set(),events=new Set(),links=new Set(),aliases=new Set(),urls=new Set()
+  for(const s of rows){
+   const d=dateOf(s),e=meta(s).event
+   titles.add(newsKey(s[2],d))
+   events.add(e)
+   urls.add(s[6])
+   links.add(s[6]+'|'+d+'|'+norm(s[2]))
+   const a=alias(s);if(a)aliases.add(a)
+  }
+  let published
+  const fresh=[],accepted=[],clusters=new Map()
+  for(const {a,s} of eligible){
+   const id=newsKey(s[2],dateOf(s))
+   if(!clusters.has(id))clusters.set(id,new Set())
+   clusters.get(id).add(a.url)
+  }
+  for(const {a,s,mark} of eligible){
+   if(a.confirm&&(urls.has(a.confirm.url)||urls.has(a.url))){mark();bump(record.rejections,'Duplicate');continue}
+   const titleKey=newsKey(s[2],dateOf(s))
    if(titles.has(titleKey)){mark();bump(record.rejections,'Duplicate');continue}
-   const s=makeStory(a,now,a.confirm)
    const supporting=[...(clusters.get(titleKey)||[])].find(u=>url(u)&&!directory(u)&&publisher(u)!==publisher(a.url)&&u.length<600)
    if(supporting&&!a.confirm&&s[4].length<1300)s[4]+=' Also reported by '+host(supporting)+' '+supporting
    if(!valid(s)){bump(record.rejections,'Invalid story format');continue}
    const k=newsKey(s[2],dateOf(s)),event=meta(s).event,link=s[6]+'|'+dateOf(s)+'|'+norm(s[2])
-   if(aliases.has(alias(s))||published.find(s)||events.has(event)||titles.has(k)||links.has(link)||a.confirm&&fresh.some(x=>x[6]===a.confirm.url)){
+   // Exact historical checks first; only build a semantic index when needed.
+   if(aliases.has(alias(s))||events.has(event)||titles.has(k)||links.has(link)||a.confirm&&urls.has(a.confirm.url)||
+    (published??=LedgerEvents.forCandidates(rows,eligible.map(x=>x.s))).find(s)){
     mark();bump(record.rejections,'Duplicate');continue
    }
    if(fresh.length>=40){
@@ -620,13 +635,13 @@ async function cycle(env,ctx,now,expires){
    }
    mark()
    if(alias(s))aliases.add(alias(s))
-   published.add(s);titles.add(k);events.add(event);links.add(link);fresh.push(s)
+   published.add(s);titles.add(k);events.add(event);links.add(link);urls.add(s[6]);fresh.push(s)
    accepted.push({url:a.url,tier:a.tier,source:a.label,time:a.time,day:a.releaseDay,firstSeen:a.queuedAt,
     checkedAt:now,timestamps:a.timestampEvidence?.slice(0,8),confirmation:a.confirm?.url,supporting})
   }
   const staged=fresh.length?await stageEdition({...tx,v10:true},fresh,true):{added:[],notifications:[]}
   if(staged.added.length!==fresh.length)throw Error('Edition consistency failure')
-  record.quality={dashboard:fresh.filter(s=>meta(s).placement==='dashboard').length,routine:fresh.filter(s=>meta(s).placement==='routine').length,recovered:fresh.filter(s=>Number(meta(s).published)<now-WINDOW).length,sample:fresh.length,headlineOnly:fresh.filter(s=>s[3].includes('Headline only')).length,unknownImpact:fresh.filter(s=>/does not establish|Market impact: Unclear/.test(s[4])).length,directoryOnly:fresh.filter(s=>directory(s[6])).length}
+  record.archiveWork={scanned:rows.length,eligible:eligible.length,semanticIndex:!!published};record.quality={dashboard:fresh.filter(s=>meta(s).placement==='dashboard').length,routine:fresh.filter(s=>meta(s).placement==='routine').length,recovered:fresh.filter(s=>Number(meta(s).published)<now-WINDOW).length,sample:fresh.length,headlineOnly:fresh.filter(s=>s[3].includes('Headline only')).length,unknownImpact:fresh.filter(s=>/does not establish|Market impact: Unclear/.test(s[4])).length,directoryOnly:fresh.filter(s=>directory(s[6])).length}
   record.accepted=accepted;record.newStories=fresh.length;record.deferredCandidates=carry.length
   record.state=(record.errors.length||!['Reported','Already claimed'].includes(record.tavily?.state)||Object.keys(health).length||Object.values(record.market).some(x=>!x.ok)?'Degraded':'Checked')+' · '+fresh.length+' published · '+waiting.length+' awaiting corroboration'
   const hourly=prev?.hour===hour?structuredClone(prev.hourly):{published:0,attempts:0,batches:0,rejections:{},pageRequests:0}
@@ -663,6 +678,6 @@ async function cycle(env,ctx,now,expires){
   })
   if(ctx?.waitUntil)ctx.waitUntil(task);else await task
  }
- console.log(JSON.stringify({version:11.5,at:status.at,counts:outcome.record.hourly,fetches:status.fetches,errors:status.errors}))
+ console.log(JSON.stringify({version:"11.5.2",at:status.at,counts:outcome.record.hourly,fetches:status.fetches,errors:status.errors}))
  return outcome.record
 }

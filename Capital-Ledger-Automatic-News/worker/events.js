@@ -1,6 +1,26 @@
 // Each index belongs to one transaction or one reader render. No deletion of stored rows.
 // This class is also used verbatim in the reader, so keep it self contained.
 export class LedgerEvents {
+ static eventTime(s){
+ const id=s[1].match(/(?:^| \| )event=([^|]+)/i)?.[1].trim().toLowerCase()
+ const pub=Number(s[1].match(/(?:^| \| )published=(\d+)/i)?.[1])
+ const date=s[1].match(/\b(\d{1,2}) (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]* (20\d\d)\b/i)
+ const day=Number.isFinite(pub)?Math.floor((pub+19800000)/86400000):date?Date.parse(date[0]+' 00:00 GMT')/86400000:0
+ return {id,pub,day}
+ }
+ // A candidate can match a different event ID only on the same/adjacent day
+ // or by an explicit action within 24h. Keep exact historical IDs separately.
+ static forCandidates(rows,candidates){
+  if(!candidates.length)return new LedgerEvents()
+  const spans=candidates.map(s=>this.eventTime(s))
+  if(spans.some(x=>!x.day||!Number.isFinite(x.day)))return new LedgerEvents(rows)
+  const low=Math.min(...spans.map(x=>x.day))-1, high=Math.max(...spans.map(x=>x.day))+1
+  const wanted=new Set(spans.map(x=>x.id).filter(Boolean))
+  return new LedgerEvents(rows.filter(s=>{
+   const t=this.eventTime(s)
+   return wanted.has(t.id)||!t.day||!Number.isFinite(t.day)||(t.day>=low&&t.day<=high)
+  }))
+ }
  constructor(rows=[]){
   this.ids=new Map()
   this.keys=new Map()
@@ -9,10 +29,7 @@ export class LedgerEvents {
  }
  identity(s){
   if(this.memo.has(s))return this.memo.get(s)
-  const id=s[1].match(/(?:^| \| )event=([^|]+)/i)?.[1].trim().toLowerCase()
-  const pub=Number(s[1].match(/(?:^| \| )published=(\d+)/i)?.[1])
-  const date=s[1].match(/\b(\d{1,2}) (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]* (20\d\d)\b/i)
-  const day=Number.isFinite(pub)?Math.floor((pub+19800000)/86400000):date?Date.parse(date[0]+' 00:00 GMT')/86400000:0
+  const {id,pub,day}=this.constructor.eventTime(s)
   let path=''
   try{
    const link=new URL(s[6])
