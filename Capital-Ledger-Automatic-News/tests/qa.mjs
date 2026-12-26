@@ -194,7 +194,7 @@ test('Telegram delivery disabled by default, enabled runs queue, unpaired status
  for(const enabled of [true,false]){
   const {env,get,responses}=setup()
   env.TELEGRAM_ENABLED=String(enabled)
-  responses.set(feeds[0][1],()=>new Response(rss(item('Sample release',nse+'a.pdf'))))
+  responses.set(feeds[0][1],()=>new Response(rss(item('Sample Ltd — Issue of ₹500 crore in debentures',nse+'a.pdf'))))
   await worker.scheduled({scheduledTime:Date.parse('2026-12-20T12:55:00Z')},env,{})
   assert.equal((await get('telegram-queue.json'))?.length||0,enabled?1:0)
   assert.equal((await get('v10-maintenance.json')).ok,!enabled)
