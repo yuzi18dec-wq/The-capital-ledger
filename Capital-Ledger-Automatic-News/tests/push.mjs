@@ -112,3 +112,20 @@ test('V11.3 NAV requires the instrument and accepted alerts cannot replay',async
  assert.equal((await sendPush(f.env,[item])).sent,0)
  assert.equal(calls,1)
 })
+
+test('Committed notification feed recovers skipped dispatch on a quiet tick, no duplicate delivery',async()=>{
+ const f=await fixture(),original=Date.now;let t=original()+1000,calls=0;Date.now=()=>t;
+ try{
+  const at=new Date(t).toISOString()
+  await f.put('notifications-v1.json',[
+   {...notice,at,title:'Acme issues ₹250 crore in secured debentures'},
+   {...notice,id:'b'.repeat(64),at,title:'Other Ltd — Trading Window closure'},
+   {...notice,id:'c'.repeat(64),at,title:'Stock to buy under ₹100: opportunity to buy?'}
+  ])
+  f.responses.set(endpoint,async opts=>{calls++;const data=await f.decrypt(opts);assert.match(data.body,/Acme issues/);assert.doesNotMatch(data.body,/Other|opportunity/);return new Response('',{status:201})})
+  assert.equal((await sendPush(f.env,[])).sent,1)
+  t+=300000
+  assert.equal((await sendPush(f.env,[])).sent,0)
+  assert.equal(calls,1)
+ }finally{Date.now=original}
+})
