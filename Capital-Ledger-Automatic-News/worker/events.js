@@ -85,8 +85,13 @@ export class LedgerEvents {
   // amounts, reporting period, revisions and instrument references in the body.
   const split=s[2].normalize('NFKC').toLowerCase().split(/\s+[—–]\s+/)
   if(day&&split.length===2){
-   const issuer=split[0].replace(/\s*\(\d{5,9}\)\s*$/,'').replace(/(?:\s+limited|\s+ltd\.?)(?:-\$)?$/,'').trim()
-   const subject=split[1].replace(/\s*[-–]?\s*xbrl\s*$/,'').replace(/^acquisition\s*\(including agreement to acquire\)$/,'acquisition').replace(/[\s_]+/g,' ').replace(/[. ]+$/,'').trim()
+   const issuer=split[0].replace(/\s*\(\d{5,9}\)\s*$/,'').replace(/[- ]?\$\s*$/,'').replace(/\b(?:limited|ltd|pvt|private)\b\.?/g,' ').replace(/[^\p{L}\p{N}]+/gu,' ').trim().replace(/\s+/g,' ')
+   let subject=split[1].replace(/\s*[-–]?\s*xbrl\s*$/,'').replace(/^acquisition\s*\(including agreement to acquire\)$/,'acquisition').replace(/[\s_]+/g,' ').replace(/[. ]+$/,'').trim()
+   // NSE's Trading Window-XBRL and BSE's verbose closure letter are the same
+   // routine disclosure for an issuer/date. Keep genuine changes separate.
+   if(/\btrading window\b|\bwindow (?:closure|closing)\b/.test(subject)&&!/\b(?:revis\w*|amend\w*|correct\w*|extend\w*|reopen\w*|withdraw\w*|cancel\w*|clarif\w*|update\w*|change\w*|earlier|further)\b/.test(subject)){
+    if(/^(?:trading window|closure of (?:the )?trading window|intimation of (?:closure of )?(?:the )?trading window)$/.test(subject)||/\b(?:closure|closing|closed|restriction)\b/.test(subject))subject='trading window closure'
+   }
    if(issuer&&subject&&(/^(?:acquisition|alteration of capital and fund raising|trading window)$/.test(subject)||/\b(?:regulation|intimation|financial results|compliance|insider trading|meeting|trading window|nav)\b/.test(subject))){
     action=['filing',day,issuer,subject].join('|')
    }
