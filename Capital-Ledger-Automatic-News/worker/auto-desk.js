@@ -6,7 +6,7 @@ import {collectMarket} from './market.js';
 import {atomic} from './storage.js';
 import {stageEdition,sendPush,read,readJSON,archiveRead,valid,meta} from './core.js';
 const PRIMARY=['nseindia.com','nseindia.in','bseindia.com','sebi.gov.in','rbi.org.in','federalreserve.gov','pib.gov.in','mospi.gov.in','sec.gov','treasury.gov','bls.gov','bea.gov','nsdl.co.in','icra.in','careratings.com','crisilratings.com','indiaratings.co.in','cci.gov.in','ibbi.gov.in','nclt.gov.in','mca.gov.in','dgft.gov.in','finmin.gov.in','adanienterprises.com','adani.com','ecb.europa.eu','imf.org','worldbank.org','bankofengland.co.uk','eia.gov'];
-const NEWS=['indianexpress.com','livemint.com','economictimes.indiatimes.com','business-standard.com','reuters.com','apnews.com','moneycontrol.com','cnbctv18.com','ndtvprofit.com','thehindubusinessline.com','financialexpress.com','ft.com','bloomberg.com','cnbc.com','wsj.com','bbc.com','bbc.co.uk','bbci.co.uk','asia.nikkei.com'];
+const NEWS=['indiatoday.in','indianexpress.com','livemint.com','economictimes.indiatimes.com','business-standard.com','reuters.com','apnews.com','moneycontrol.com','cnbctv18.com','ndtvprofit.com','thehindubusinessline.com','financialexpress.com','ft.com','bloomberg.com','cnbc.com','wsj.com','bbc.com','bbc.co.uk','bbci.co.uk','asia.nikkei.com'];
 const FEEDS=[['NSE announcements','https://nsearchives.nseindia.com/content/RSS/Online_announcements.xml'],['NSE financial results','https://nsearchives.nseindia.com/content/RSS/Financial_Results.xml'],['SEBI','https://www.sebi.gov.in/sebirss.xml'],['RBI press releases','https://rbi.org.in/pressreleases_rss.xml'],['RBI notifications','https://rbi.org.in/notifications_rss.xml'],['Federal Reserve','https://www.federalreserve.gov/feeds/press_all.xml'],['SEC','https://www.sec.gov/news/pressreleases.rss'],['ECB','https://www.ecb.europa.eu/rss/press.html']];
 const NEWS_FEEDS=[['Business Standard companies','https://www.business-standard.com/rss/companies-101.rss'],['ET industry','https://economictimes.indiatimes.com/industry/rssfeeds/13352306.cms'],['Economic Times','https://economictimes.indiatimes.com/rssfeedstopstories.cms'],['ET Markets','https://economictimes.indiatimes.com/markets/rssfeeds/1977021501.cms'],['Mint','https://www.livemint.com/rss/news'],['Mint Markets','https://www.livemint.com/rss/markets'],['Moneycontrol','https://www.moneycontrol.com/rss/business.xml'],['CNBC','https://www.cnbc.com/id/10001147/device/rss/rss.html'],['BBC Business','https://feeds.bbci.co.uk/news/business/rss.xml'],['ET Economy','https://economictimes.indiatimes.com/news/economy/rssfeeds/1373380680.cms'],['Mint Companies','https://www.livemint.com/rss/companies'],['CNBC World','https://www.cnbc.com/id/100727362/device/rss/rss.html'],['Financial Express','https://www.financialexpress.com/feed/'],['Business Standard','https://www.business-standard.com/rss/home_page_top_stories.rss']];
 const GROUPS=[['economictimes.indiatimes.com','livemint.com','business-standard.com','moneycontrol.com','thehindubusinessline.com'],['reuters.com','apnews.com','ft.com','bloomberg.com','wsj.com','bbc.com','asia.nikkei.com'],['indianexpress.com','cnbctv18.com','ndtvprofit.com','financialexpress.com','moneycontrol.com','business-standard.com']];
@@ -49,17 +49,17 @@ export function feedItems(raw,label,now,stats={}){
   }
   if(!title||!link){stats.invalidItems++;const reason=!title?'missingTitle':!rawLink?'missingLink':'invalidLink';stats[reason]=(stats[reason]||0)+1;continue;}
   const own=indianAuthority(domain(link,PRIMARY))
-  const local=own||['indianexpress.com','livemint.com','economictimes.indiatimes.com','business-standard.com','moneycontrol.com','financialexpress.com'].includes(host(link))
+  const local=own||['indiatoday.in','indianexpress.com','livemint.com','economictimes.indiatimes.com','business-standard.com','moneycontrol.com','financialexpress.com'].includes(host(link))
   const fields=['pubDate','dc:date','published','dcterms:issued','dc:issued','publicationDate','datePublished','dcterms:created','publishedDate'].map(k=>({kind:k,raw:xml(b,k)})).filter(x=>x.raw)
   const feedDays=own?[...new Set(fields.map(x=>calendar(x.raw)).filter(Boolean))]:[]
-  const stamps=fields.map(x=>({...x,time:Number.isFinite(pubTime(x.raw))?pubTime(x.raw):local?localStamp(x.raw):NaN})).filter(x=>Number.isFinite(x.time));
+  const stamps=fields.map(x=>{const time=pubTime(x.raw);return {...x,time:Number.isFinite(time)||!local?time:localStamp(x.raw)}}).filter(x=>Number.isFinite(x.time));
   const times=stamps.map(x=>x.time);
   const conflict=times.length>1&&Math.max(...times)-Math.min(...times)>300000||feedDays.length>1||times.length>0&&feedDays.some(d=>d!==ist(Math.min(...times)));
   const time=times.length&&!conflict?Math.min(...times):null;
   if(time!==null&&time<=now-RECOVERY){stats.outsideRecovery++;continue;}
   if(conflict)stats.conflicts++
   else if(time===null&&feedDays.length===1)stats.dateOnly++
-  rows.push({title,listing,url:link,time,modified:pubTime(xml(b,"updated")||xml(b,"dateModified")||""),feedDays,feedTimes:stamps,feedConflict:conflict,label,feed:true,feedDescription:(xml(b,'description')||xml(b,'summary')).slice(0,1500),feedAuthor:xml(b,'dc:creator')||xml(b,'name')});
+  rows.push({title,listing,url:link,time,modified:pubTime(xml(b,"updated")||xml(b,"dateModified")||""),feedDays,feedTimes:stamps,feedConflict:conflict,label,feed:true,feedDescription:description.slice(0,1500),feedAuthor:xml(b,'dc:creator')||xml(b,'name')});
  }
  return rows;
 }
@@ -213,7 +213,8 @@ const family=h=>/^bbc/.test(h)?'bbc':h==='nseindia.in'?'nseindia.com':h;
 const host=u=>domain(u,[...PRIMARY,...NEWS])
 const publisher=u=>family(host(u))
 const additions=[
- ['Indian Express Business','https://indianexpress.com/section/business/feed/'],
+ ['Business Standard Finance','https://www.business-standard.com/rss/finance-103.rss'],
+ ['India Today Economy','https://www.indiatoday.in/rss/1206513'],
  ['Bank of England','https://www.bankofengland.co.uk/rss/news']
 ]
 export const feeds=[...FEEDS,['BSE announcements','https://www.bseindia.com/data/xml/announcements.xml'],...NEWS_FEEDS,...additions]
@@ -280,14 +281,14 @@ function displayRule(a){
  return classifyCandidate(a,host(a.url))||[exchange(host(a.url))?'Companies':a.tier===1?'Economy':'Research',
  exchange(host(a.url))?'Exchange filing':'Source update',null,'Review the linked source for scope, effective dates and financial details.']
 }
-function makeStory(a,now,confirm){
+function makeStory(a,now,confirm,route){
  const rule=displayRule(a), d=a.releaseDay||ist(a.time)
  const basis=a.listing?'NSE RSS item · exchange listing only':a.pageMatched?'Publisher page':a.label==='NSE filing'?'Exchange metadata':'Publisher feed'
  const label=['','Primary source','Trusted publisher reporting','Corroborated reporting'][a.tier]
  const time=a.releaseDay?d+' (time undisclosed)':iso(a.time)
  const title=a.title.replace(/\b(Ltd|Limited)has\b/gi,'$1 has').slice(0,900)
  const tag=identity(rule,title,d)
- const placement=editorial(title,a.tier,now-a.time)
+ const placement=title===a.title&&route||editorial(title,a.tier,now-a.time)
  const rank=placement.score,importance=placement.urgent?'Critical':placement.routine?'Low':placement.main?'High':'Medium'
  const [summary,impact]=checkedBrief(title,clean(a.description),clean(a.feedDescription))
  const fields=[rule[1]+' · '+dateTag(d)+' · '+label,'event='+tag,'tier='+a.tier,'rank='+rank,'discovered='+a.queuedAt,'checked='+now,a.releaseDay?'dayOnly='+d:'published='+a.time]
@@ -477,7 +478,7 @@ async function cycle(env,ctx,now,expires){
  const health=state?.health||{}
  const cache=Object.fromEntries(Object.entries(state?.cache||{}).filter(([,v])=>v.until>now))
  const budget={remaining:12}
- const status={at:iso(now),hour,mode:'V11.6 adaptive collection',phase:'continuous',window:{start:iso(now-WINDOW),end:iso(now)},
+ const status={at:iso(now),hour,mode:'V11.6.1 adaptive collection',phase:'continuous',window:{start:iso(now-WINDOW),end:iso(now)},
   sources:[],errors:[],rejections:{},queueInput:pending.length,merged:0,cached:0,attempts:0,pageRequests:0,
   newStories:0,accepted:[],market:prev?.market||{},tavily:prev?.tavily||null}
  // Scan four sources per tick within the same 12-request budget. The cursor advances only with a successful commit.
@@ -569,8 +570,10 @@ async function cycle(env,ctx,now,expires){
  status.rawItems=status.sources.reduce((n,r)=>n+r.rawItems,0)
  status.outsideRecovery=status.sources.reduce((n,r)=>n+r.outsideRecovery,0)
  // Do not let a bulk release consume every publication slot.
+ const placements=new Map()
  const rank=new Map(ready.map(a=>{
   const r=editorial(a.title,a.tier,now-a.time)
+  placements.set(a,r)
   return [a,r.main?0:r.routine?2:1]
  }))
  ready.sort((a,b)=>rank.get(a)-rank.get(b)||(b.time||0)-(a.time||0)||a.tier-b.tier)
@@ -579,7 +582,8 @@ async function cycle(env,ctx,now,expires){
  if(heldReady.length)ready.splice(0,ready.length,...ready.filter(a=>!heldReady.includes(a)))
  ready.splice(12,0,...heldReady)
  status.candidates=all.length
- status.health=health
+ status.health=Object.fromEntries(Object.entries(health).filter(([k])=>feedOrigins.has(k)||k.startsWith('host:')))
+ status.searchOnly=['Indian Express Business']
  status.linkCheck=prev?.linkCheck
  // Optional enrichment never gates trusted publication.
  status.enrichment={attempted:0,matched:0,errors:[]}
@@ -621,11 +625,14 @@ async function cycle(env,ctx,now,expires){
   const eligible=[]
   for(const a of ready){
    const mark=()=>{committedCache[keyOf(a)]={until:now+WINDOW,signature:fingerprint(a)}}
-   if(!financial(a)){mark();bump(record.rejections,'Off topic');continue}
+   if(!financial(a,placements.get(a))){mark();bump(record.rejections,'Off topic');continue}
    if(directory(a.url)&&!a.listing){mark();bump(record.rejections,'Directory without listing');continue}
-   eligible.push({a,s:makeStory(a,now,a.confirm),mark})
+   eligible.push({a,s:makeStory(a,now,a.confirm,placements.get(a)),mark})
   }
-  const rows=eligible.length?[...(await archiveRead(tx)).stories,...((await read(tx))?.stories||[]),...await readJSON(tx,'expired-event-index-v1.json',[])]:[]
+  // Reuse the same parsed archive and metadata in staging. This snapshot
+  // lives inside a single transaction and is rebuilt on a revision conflict.
+  const snapshot=eligible.length?{archive:await archiveRead(tx),current:await read(tx),expired:await readJSON(tx,'expired-event-index-v1.json',[])}:null
+  const rows=snapshot?[...snapshot.archive.stories,...(snapshot.current?.stories||[]),...snapshot.expired]:[]
   const titles=new Set(),events=new Set(),links=new Set(),aliases=new Set(),urls=new Set()
   for(const s of rows){
    const d=dateOf(s),e=meta(s).event
@@ -666,11 +673,11 @@ async function cycle(env,ctx,now,expires){
    accepted.push({url:a.url,tier:a.tier,source:a.label,time:a.time,day:a.releaseDay,firstSeen:a.queuedAt,
     checkedAt:now,timestamps:a.timestampEvidence?.slice(0,8),confirmation:a.confirm?.url,supporting})
   }
-  const staged=fresh.length?await stageEdition({...tx,v10:true},fresh,true):{added:[],notifications:[]}
+  const staged=fresh.length?await stageEdition({...tx,v10:true},fresh,true,snapshot):{added:[],notifications:[]}
   if(staged.added.length!==fresh.length)throw Error('Edition consistency failure')
   record.archiveWork={scanned:rows.length,eligible:eligible.length,semanticIndex:!!published};record.quality={dashboard:fresh.filter(s=>meta(s).placement==='dashboard').length,routine:fresh.filter(s=>meta(s).placement==='routine').length,recovered:fresh.filter(s=>Number(meta(s).published)<now-WINDOW).length,sample:fresh.length,headlineOnly:fresh.filter(s=>s[3].includes('Headline only')).length,unknownImpact:fresh.filter(s=>/does not establish|Market impact: Unclear/.test(s[4])).length,directoryOnly:fresh.filter(s=>directory(s[6])).length}
   record.accepted=accepted;record.newStories=fresh.length;record.deferredCandidates=carry.length
-  record.state=(record.errors.length||!['Reported','Already claimed'].includes(record.tavily?.state)||Object.keys(health).length||Object.values(record.market).some(x=>!x.ok)?'Degraded':'Checked')+' · '+fresh.length+' published · '+waiting.length+' awaiting corroboration'
+  record.state=(record.errors.length||!['Reported','Already claimed'].includes(record.tavily?.state)||Object.keys(record.health).length||Object.values(record.market).some(x=>!x.ok)?'Degraded':'Checked')+' · '+fresh.length+' published · '+waiting.length+' awaiting corroboration'
   const hourly=prev?.hour===hour?structuredClone(prev.hourly):{published:0,attempts:0,batches:0,rejections:{},pageRequests:0}
   for(const [k,n] of Object.entries(record.rejections))bump(hourly.rejections,k,n)
   hourly.batches++;hourly.published+=fresh.length;hourly.attempts+=record.attempts;hourly.pageRequests+=record.pageRequests
@@ -705,6 +712,6 @@ async function cycle(env,ctx,now,expires){
   })
   if(ctx?.waitUntil)ctx.waitUntil(task);else await task
  }
- console.log(JSON.stringify({version:"11.6",at:status.at,counts:outcome.record.hourly,fetches:status.fetches,errors:status.errors}))
+ console.log(JSON.stringify({version:"11.6.1",at:status.at,counts:outcome.record.hourly,fetches:status.fetches,errors:status.errors}))
  return outcome.record
 }
