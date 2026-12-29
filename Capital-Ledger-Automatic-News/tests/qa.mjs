@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import {test} from 'node:test'
-import {runAuto,feedItems,articleInfo,feeds,corroborates} from '../worker/auto-desk.js'
+import {runAuto,feedItems,articleInfo,feeds,corroborates,feedPlan,searchPlan} from '../worker/auto-desk.js'
 import {hash,OWNER} from '../worker/auth.js'
 import {filings} from '../worker/market.js'
 import worker from '../worker/index.js'
@@ -219,7 +219,7 @@ test('Trusted HTML overflow retains original evidence after the 40-item cap',asy
  const next=await runAuto(env,null,base+300000)
  assert.equal(next.newStories,1);assert.equal(next.pageRequests,0);assert.equal(next.accepted[0].time,base-1)
 })
-test('23 sources rotate in one hour on 12 scheduled ticks, without discovery blocking publication',async()=>{
+test('All configured sources rotate in one hour on 12 scheduled ticks, without discovery blocking publication',async()=>{
  const {env,responses}=setup()
  responses.set(feeds[0][1],()=>new Response(rss(item('Immediate filing',nse+'a.pdf'))))
  let s
@@ -228,7 +228,7 @@ test('23 sources rotate in one hour on 12 scheduled ticks, without discovery blo
   if(!i)assert.equal(s.newStories,1)
   assert.ok(s.fetches<=12)
  }
- assert.equal(s.coverage.total,23);assert.equal(s.coverage.recent,23)
+ assert.equal(s.coverage.total,25);assert.equal(s.coverage.recent,feeds.length)
 })
 import {closePrices} from '../worker/market.js'
 test('Closing prices require complete membership and exact session, no invented observation hour',()=>{
@@ -317,4 +317,45 @@ test('V11.5 publishes market news before a newer routine backlog without losing 
  assert.equal(first.deferredCandidates,6)
  await runAuto(env,null,base+300000)
  assert.equal((await get('event-archive.json')).stories.length,46)
+})
+
+test('Feed rotation skips cooldowns fairly, probes additions once and resumes at expiry',()=>{
+ const health={Moneycontrol:{retryAt:base+3600000},'Financial Express':{retryAt:base+3600000}}
+ const checked={},seen=new Set()
+ let cursor=feeds.findIndex(f=>f[0]==='Moneycontrol')
+ for(let i=0;i<6;i++){
+  const plan=feedPlan(cursor,health,base+i*300000,checked)
+  assert.equal(new Set(plan.group.map(f=>f[0])).size,4)
+  if(!i)assert.deepEqual(plan.group.slice(0,2),feeds.slice(-2))
+  for(const [name] of plan.group){assert.ok(!health[name]);seen.add(name);checked[name]=iso(base)}
+  cursor=plan.next
+ }
+ assert.equal(seen.size,23)
+ const blocked=Object.fromEntries(feeds.map(([k])=>[k,{retryAt:base+100}]))
+ assert.equal(feedPlan(0,blocked,base,{}).group.length,0)
+ assert.deepEqual(feedPlan(0,blocked,base+100,checked).group,feeds.slice(0,4))
+})
+test('India and global searches reach aligned publishers with or without fallback',()=>{
+ for(const health of [{},{Moneycontrol:{failures:1}}]){
+  const sets=new Set()
+  for(let i=0;i<24;i++){
+   const plan=searchPlan(base+i*3600000,health)
+   if(plan.primary||plan.fallback.length)continue
+   assert.equal(plan.query.startsWith('Global'),plan.domains.includes('reuters.com'))
+   sets.add(plan.domains[0])
+  }
+  assert.equal(sets.size,3)
+ }
+})
+test('New feeds retain publisher tier and third party links stay untrusted',async()=>{
+ const {env,put,get,responses}=setup()
+ await put('v10-state.json',{cursor:feeds.length-2,pending:[]})
+ responses.set(feeds.at(-2)[1],()=>new Response(rss(item('RBI raises repo rate by 25 basis points','https://indianexpress.com/article/business/economy/rate-1/')+item('Other Ltd issues ₹900 crore debt',mint+'another'))))
+ responses.set(feeds.at(-1)[1],()=>new Response(rss(item('Bank of England cuts interest rates by 50 basis points','https://www.bankofengland.co.uk/news/rates'))))
+ const r=await runAuto(env,null,base)
+ assert.ok(r.fetches<=12)
+ const rows=(await get('edition.json')).stories
+ assert.equal(rows.length,2)
+ assert.match(rows.find(s=>s[6].includes('indianexpress.com'))[1],/tier=2/)
+ assert.match(rows.find(s=>s[6].includes('bankofengland.co.uk'))[1],/tier=1/)
 })
