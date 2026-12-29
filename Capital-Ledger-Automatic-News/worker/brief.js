@@ -224,8 +224,7 @@ export function presentEdition(data,cache={}){
 }
 
 // Source trust and economic relevance are independent.
-export function financial(a){
- const r=editorial(a.title,a.tier)
+export function financial(a,r=editorial(a.title,a.tier)){
  return (!r.excluded&&(r.public||r.routine))||a.tier===1&&/^(NSE|BSE)\b/i.test(a.label||'')&&/\/(?:corporate|xml-data\/corpfiling|companies-listing)\//i.test(a.url||'')
 }
 export function priority(t){
