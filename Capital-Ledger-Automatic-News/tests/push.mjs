@@ -153,3 +153,56 @@ test('An urgent financial risk leads a grouped notification without sending twic
  await sendPush(f.env,[notice,risk,risk])
  assert.deepEqual(packets,[['high',risk.title+' · '+notice.title]])
 })
+
+import {runInNewContext} from 'node:vm'
+test('Served service worker retries an offline receipt without replaying the notification',async()=>{
+ const f=await fixture()
+ const res=await f.req('/ledger-sw.js',undefined,false)
+ assert.equal(res.status,200)
+ const handlers={},stored=new Map(),cache={
+  match:async k=>stored.get(k)?.clone(),put:async(k,r)=>stored.set(k,r),delete:async k=>stored.delete(k)
+ }
+ const warnings=[]
+ let shown=0,requests=0
+ const self={location:{origin},registration:{
+  showNotification:async()=>{shown++},pushManager:{getSubscription:async()=>({endpoint})}
+ },addEventListener:(name,fn)=>handlers[name]=fn}
+ const deliveryId=crypto.randomUUID()
+ const fetch=async(path,opts)=>{
+  assert.equal(path,'/api/push/receipt')
+  assert.equal(JSON.parse(opts.body).deliveryId,deliveryId)
+  requests++
+  if(requests===1)throw Error('offline')
+  if(requests===2)return new Response('Sign in',{status:401})
+  return Response.json({ok:true})
+ }
+ runInNewContext(await res.text(),{self,caches:{open:async()=>cache},Response,URL,fetch,console:{warn:v=>warnings.push(v)}})
+ const event=(name,data)=>new Promise((done,fail)=>handlers[name]({data,waitUntil:promise=>promise.then(done,fail)}))
+ await event('push',{json:()=>({deliveryId,tag:'ledger-a',title:'Private news title'})})
+ assert.equal(shown,1);assert.equal(stored.size,1)
+ const value=await [...stored.values()][0].clone().json()
+ assert.deepEqual(Object.keys(value),['deliveryId','at'])
+ await event('message','ledger-retry-receipts')
+ assert.equal(stored.size,1)
+ await event('message','ledger-retry-receipts')
+ assert.equal(stored.size,0);assert.equal(shown,1);assert.equal(requests,3)
+ assert.equal(warnings.length,2)
+})
+test('News and test receipts are independent, idempotent and reject stale IDs',async()=>{
+ const f=await fixture()
+ let id
+ f.responses.set(endpoint,async opts=>{id=(await f.decrypt(opts)).deliveryId;return new Response(null,{status:201})})
+ const receipt=deliveryId=>f.req('/api/push/receipt',{endpoint,deliveryId})
+ await sendPush(f.env,[notice])
+ const news=id
+ assert.equal((await receipt(news)).status,200)
+ const before=(await (await f.req('/api/push/status',{endpoint})).json()).newsReceipt
+ assert.equal((await f.req('/api/push/test',{endpoint})).status,200)
+ assert.equal((await receipt(id)).status,200)
+ assert.equal((await receipt(crypto.randomUUID())).status,409)
+ assert.equal((await receipt(news)).status,200)
+ const after=await (await f.req('/api/push/status',{endpoint})).json()
+ assert.equal(after.testReceipt.deliveryId,id)
+ assert.equal(after.newsReceipt.deliveryId,news)
+ assert.deepEqual(before,after.newsReceipt)
+})
