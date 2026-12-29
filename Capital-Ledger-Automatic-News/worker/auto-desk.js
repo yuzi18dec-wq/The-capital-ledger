@@ -185,7 +185,7 @@ export function searchPlan(now,health={}){
  const query=fallback?'India latest corporate market economy RBI SEBI material financial news':primary?QUERIES[Math.floor(hour/4)%QUERIES.length]:["India corporate earnings acquisitions orders capital raising IPO actual announcements","India economy RBI SEBI fiscal policy trade inflation banking actual developments","Global economy central banks trade sanctions earnings financial markets actual developments"][hour%3]
  // Align the publisher pool with the topic. Alternate the two India pools.
  const pool=hour%3===2?1:((Math.floor(hour/3)+hour%3)%2)*2
- const domains=(fallback?[...degraded,'business-standard.com','livemint.com','economictimes.indiatimes.com']:primary?PRIMARY:GROUPS[pool]).filter(h=>!(health['host:'+h]?.retryAt>now))
+ const domains=(fallback?[...degraded,'indianexpress.com','business-standard.com','livemint.com','economictimes.indiatimes.com']:primary?PRIMARY:GROUPS[pool]).filter(h=>!(health['host:'+h]?.retryAt>now))
  return {primary,query,domains,fallback: fallback?degraded.filter(h=>domains.includes(h)):[]}
 }
 async function search(env,now,health,usage){
@@ -212,17 +212,22 @@ const agency=a=>a.wire||/\b(?:reuters|associated press|pti|afp|bloomberg|press t
 const family=h=>/^bbc/.test(h)?'bbc':h==='nseindia.in'?'nseindia.com':h;
 const host=u=>domain(u,[...PRIMARY,...NEWS])
 const publisher=u=>family(host(u))
+const backups=[
+ ['Business Standard Markets','https://www.business-standard.com/rss/markets-106.rss'],
+ ['Business Standard Economy','https://www.business-standard.com/rss/economy-102.rss']
+]
 const additions=[
  ['Business Standard Finance','https://www.business-standard.com/rss/finance-103.rss'],
  ['India Today Economy','https://www.indiatoday.in/rss/1206513'],
  ['Bank of England','https://www.bankofengland.co.uk/rss/news']
 ]
-export const feeds=[...FEEDS,['BSE announcements','https://www.bseindia.com/data/xml/announcements.xml'],...NEWS_FEEDS,...additions]
+export const feeds=[...FEEDS,['BSE announcements','https://www.bseindia.com/data/xml/announcements.xml'],...NEWS_FEEDS,...backups,...additions]
 // Probe new providers once on upgrade, then rotate every enabled source fairly.
 // Always advance past blocked feeds. Never issue duplicate requests within a tick.
 export function feedPlan(cursor,health,now,lastChecked){
  const active=([name])=>!(health[name]?.retryAt>now)
- const group=lastChecked?additions.filter(f=>active(f)&&!health[f[0]]&&!lastChecked[f[0]]):[]
+ const upgrades=[...backups,...additions]
+ const group=lastChecked?upgrades.filter(f=>active(f)&&!health[f[0]]&&!lastChecked[f[0]]).slice(0,3):[]
  const skipped=[],recentProbes=[]
  const rotationMs=Math.floor(feeds.filter(active).length/4)*300000
  let next=cursor%feeds.length
@@ -232,11 +237,12 @@ export function feedPlan(cursor,health,now,lastChecked){
   if(!active(f)){skipped.push(f[0]);continue}
   if(group.includes(f))continue
   // An out-of-order upgrade probe can hit its normal slot again before wraparound.
-  if(additions.includes(f)&&Date.parse(lastChecked?.[f[0]])>now-rotationMs)recentProbes.push(f)
+  if(upgrades.includes(f)&&Date.parse(lastChecked?.[f[0]])>now-rotationMs)recentProbes.push(f)
   else group.push(f)
  }
  group.push(...recentProbes.slice(0,4-group.length))
  return {next,skipped,group:group.map(([name,u])=>[name,
+  name==='Moneycontrol'&&health[name]?.failures>0&&health[name]?.failures%2===0?'https://www.moneycontrol.com/rss/latestnews.xml':
   name==='Financial Express'&&health[name]?.failures%2===1?'https://www.financialexpress.com/market/feed/':u])}
 }
 const exchange=h=>['nseindia.com','bseindia.com'].includes(family(h))
@@ -417,6 +423,8 @@ async function tavily(env,now,status,budget,health){
   usage.reserved=1;usage.state='Reserved';await save()
   budget.remaining--
   const items=await search(env,now,health,usage)
+  usage.leadsByDomain={}
+  for(const item of items)bump(usage.leadsByDomain,host(item.url))
   usage.results=items.length;usage.state=usage.credits===1?'Reported':'Check provider usage'
   if(usage.credits!==1)status.errors.push(usage.state)
   return items
@@ -478,7 +486,7 @@ async function cycle(env,ctx,now,expires){
  const health=state?.health||{}
  const cache=Object.fromEntries(Object.entries(state?.cache||{}).filter(([,v])=>v.until>now))
  const budget={remaining:12}
- const status={at:iso(now),hour,mode:'V11.6.1 adaptive collection',phase:'continuous',window:{start:iso(now-WINDOW),end:iso(now)},
+ const status={at:iso(now),hour,mode:'V11.6.2 adaptive collection',phase:'continuous',window:{start:iso(now-WINDOW),end:iso(now)},
   sources:[],errors:[],rejections:{},queueInput:pending.length,merged:0,cached:0,attempts:0,pageRequests:0,
   newStories:0,accepted:[],market:prev?.market||{},tavily:prev?.tavily||null}
  // Scan four sources per tick within the same 12-request budget. The cursor advances only with a successful commit.
@@ -617,6 +625,10 @@ async function cycle(env,ctx,now,expires){
  status.fetches=12-budget.remaining
  status.coverage={total:feeds.length,lastChecked:{...prev?.coverage?.lastChecked}}
  for(const s of status.sources)status.coverage.lastChecked[s.name]=s.at
+ status.coverage.alternatives=backups.map(([name],i)=>({
+  source:i?'Financial Express':'Moneycontrol',alternative:name,at:status.coverage.lastChecked[name]||null,
+  available:!health[name]&&Date.parse(status.coverage.lastChecked[name])>now-HOUR
+ }))
  status.coverage.recent=feeds.filter(([name])=>Date.parse(status.coverage.lastChecked[name])>now-HOUR).length
  const outcome=await atomic(env,async tx=>{
   if(Date.now()>=Number(expires))throw Error('Expired lease')
@@ -712,6 +724,6 @@ async function cycle(env,ctx,now,expires){
   })
   if(ctx?.waitUntil)ctx.waitUntil(task);else await task
  }
- console.log(JSON.stringify({version:"11.6.1",at:status.at,counts:outcome.record.hourly,fetches:status.fetches,errors:status.errors}))
+ console.log(JSON.stringify({version:"11.6.2",at:status.at,counts:outcome.record.hourly,fetches:status.fetches,errors:status.errors}))
  return outcome.record
 }
