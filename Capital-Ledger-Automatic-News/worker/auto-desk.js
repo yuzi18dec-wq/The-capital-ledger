@@ -183,7 +183,7 @@ export function searchPlan(now,health={}){
  // Repurpose one already-budgeted Indian news search; do not add a second search.
  const fallback=!primary&&hour%4===1&&degraded.length>0
  const query=fallback?'India latest corporate market economy RBI SEBI material financial news':primary?QUERIES[Math.floor(hour/4)%QUERIES.length]:["India corporate earnings acquisitions orders capital raising IPO actual announcements","India economy RBI SEBI fiscal policy trade inflation banking actual developments","Global economy central banks trade sanctions earnings financial markets actual developments"][hour%3]
- // Align the publisher pool with the topic. Alternate both India pools across days.
+ // Align the publisher pool with the topic. Alternate the two India pools.
  const pool=hour%3===2?1:((Math.floor(hour/3)+hour%3)%2)*2
  const domains=(fallback?[...degraded,'business-standard.com','livemint.com','economictimes.indiatimes.com']:primary?PRIMARY:GROUPS[pool]).filter(h=>!(health['host:'+h]?.retryAt>now))
  return {primary,query,domains,fallback: fallback?degraded.filter(h=>domains.includes(h)):[]}
@@ -222,14 +222,19 @@ export const feeds=[...FEEDS,['BSE announcements','https://www.bseindia.com/data
 export function feedPlan(cursor,health,now,lastChecked){
  const active=([name])=>!(health[name]?.retryAt>now)
  const group=lastChecked?additions.filter(f=>active(f)&&!health[f[0]]&&!lastChecked[f[0]]):[]
- const skipped=[]
+ const skipped=[],recentProbes=[]
+ const rotationMs=Math.floor(feeds.filter(active).length/4)*300000
  let next=cursor%feeds.length
  for(let i=0;i<feeds.length&&group.length<4;i++){
   const f=feeds[next]
   next=(next+1)%feeds.length
   if(!active(f)){skipped.push(f[0]);continue}
-  if(!group.includes(f))group.push(f)
+  if(group.includes(f))continue
+  // An out-of-order upgrade probe can hit its normal slot again before wraparound.
+  if(additions.includes(f)&&Date.parse(lastChecked?.[f[0]])>now-rotationMs)recentProbes.push(f)
+  else group.push(f)
  }
+ group.push(...recentProbes.slice(0,4-group.length))
  return {next,skipped,group:group.map(([name,u])=>[name,
   name==='Financial Express'&&health[name]?.failures%2===1?'https://www.financialexpress.com/market/feed/':u])}
 }
