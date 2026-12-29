@@ -5,7 +5,7 @@ const html="<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta
 // The bundler may emit a __name decoration inside a class. No eval or dynamic imports.
 const readerScript='<script>const ReaderEvents=(()=>{const __name=x=>x;return ('+LedgerEvents.toString()+')})()</script>'
 const schema={type:"object",properties:{stories:{type:"array",items:{type:"array",items:{type:"string"},minItems:7,maxItems:7},minItems:1,maxItems:100}},required:["stories"],additionalProperties:false};
-const allowed=["nsdl.co.in","bankofengland.co.uk","eia.gov","bbc.com","bbc.co.uk","bbci.co.uk","asia.nikkei.com","nseindia.in","livemint.com","economictimes.indiatimes.com","business-standard.com","reuters.com","rbi.org.in","federalreserve.gov","sebi.gov.in","nseindia.com","bseindia.com","sec.gov","apnews.com","wsj.com","financialexpress.com","moneycontrol.com","mospi.gov.in","pib.gov.in","treasury.gov","bls.gov","bea.gov","imf.org","worldbank.org","ecb.europa.eu","acml.in","ft.com","bloomberg.com","cnbc.com","cnbctv18.com","ndtvprofit.com","thehindubusinessline.com","icra.in","careratings.com","crisilratings.com","indiaratings.co.in","adanienterprises.com","adani.com","cci.gov.in","ibbi.gov.in","nclt.gov.in","dgft.gov.in","finmin.gov.in","mca.gov.in","commerce.gov.in","power.gov.in","coal.gov.in","rbi.org.in","nseindia.com","bseindia.com"];
+const allowed=["indianexpress.com","nsdl.co.in","bankofengland.co.uk","eia.gov","bbc.com","bbc.co.uk","bbci.co.uk","asia.nikkei.com","nseindia.in","livemint.com","economictimes.indiatimes.com","business-standard.com","reuters.com","rbi.org.in","federalreserve.gov","sebi.gov.in","nseindia.com","bseindia.com","sec.gov","apnews.com","wsj.com","financialexpress.com","moneycontrol.com","mospi.gov.in","pib.gov.in","treasury.gov","bls.gov","bea.gov","imf.org","worldbank.org","ecb.europa.eu","acml.in","ft.com","bloomberg.com","cnbc.com","cnbctv18.com","ndtvprofit.com","thehindubusinessline.com","icra.in","careratings.com","crisilratings.com","indiaratings.co.in","adanienterprises.com","adani.com","cci.gov.in","ibbi.gov.in","nclt.gov.in","dgft.gov.in","finmin.gov.in","mca.gov.in","commerce.gov.in","power.gov.in","coal.gov.in","rbi.org.in","nseindia.com","bseindia.com"];
 const valid=s=>Array.isArray(s)&&s.length===7&&s.every(x=>typeof x==="string"&&x.length<2000)&&["Markets","Economy","Global","Companies","Research","IPO"].includes(s[0])&&(()=>{try{const u=new URL(s[6]);return u.protocol==="https:"&&allowed.some(h=>u.hostname===h||u.hostname.endsWith("."+h))}catch{return false}})();
 const tools=[{name:"read_edition",description:"Read the latest persisted news edition and timestamp.",inputSchema:{type:"object",properties:{}}},{name:"publish_edition",description:"Replace the editorial edition with verified, original summaries. Each story array is [category, dated tag, headline, reported facts, desk analysis, source label, HTTPS source article link]. Include IPO research and market snapshot stories. Allowed categories: Markets, Economy, Global, Companies, Research, IPO.",inputSchema:schema}];
 async function read(env){const o=await env.BUCKET.get("edition.json");return o?await o.json():null}
@@ -173,25 +173,39 @@ export async function sendPush(env,items,test=null){
   const fresh=test?[]:[...items,...durable.filter(n=>Date.parse(n.at)>=Math.max(cursor,now-21600000)&&Date.parse(n.at)<=now)].filter(n=>alertMatches(n,prefs,companies));
   const held=!test&&['retry','dispatching','repair','reconnected'].includes(prior?.state)&&prior.expiresAt>now?(prior.pending||[]).filter(n=>alertMatches(n,prefs,companies)):[];
   const accepted=new Set(prior?.acceptedIds||[]);
+  // A receipt is for a specific packet. The pending queue may since have grown.
+  const dispatched=prior?.dispatchedIds??(prior?.pending||[]).slice(0,prior?.matched??0).map(n=>n.id);
+  let confirmed=false;
   if(!test&&['dispatching','unknown'].includes(prior?.state)&&prior.deliveryId){
    const receipt=await readJSON(env,await receiptPath(sub.user,sub.endpoint),null);
-   if(receipt?.deliveryId===prior.deliveryId)for(const n of prior.pending||[])accepted.add(n.id)
+   confirmed=receipt?.deliveryId===prior.deliveryId;
+   if(confirmed)for(const id of dispatched)accepted.add(id);
   }
-  const matched=[...new Map([...held,...fresh].filter(n=>!accepted.has(n.id)).map(n=>[n.id,n])).values()];
+  const uncertain=new Set(!confirmed&&prior?.state==='unknown'?dispatched:[]);
+  const matched=[...new Map([...held,...fresh].filter(n=>!accepted.has(n.id)&&!uncertain.has(n.id)).map(n=>[n.id,n])).values()];
   if(!test&&!matched.length){
-   result.skipped++;if((durable.length&&cursor<now)||accepted.size>(prior?.acceptedIds||[]).length)await putPushRecord(env,sub.user,sub.endpoint,"news",{...prior,scanAt:scanStart,acceptedIds:[...accepted].slice(-500),...(prior?.state==="dispatching"&&accepted.size>(prior?.acceptedIds||[]).length?{state:"accepted",pending:[]}:{} )});continue
+   result.skipped++;
+   if((durable.length&&cursor<now)||confirmed)await putPushRecord(env,sub.user,sub.endpoint,"news",{
+    ...prior,scanAt:scanStart,acceptedIds:[...accepted].slice(-500),
+    ...(confirmed?{state:"accepted",reason:"Device receipt received",pending:[],retryAt:null}:{})
+   });
+   continue;
   }
   if(!test&&prior?.state==="repair"){
    result.skipped++;result.reason=prior.reason;await putPushRecord(env,sub.user,sub.endpoint,"news",{...prior,pending:matched.slice(0,500),expiresAt:prior.expiresAt>now?prior.expiresAt:now+21600000,scanAt:scanStart});continue;
   }
-  if(!test&&["retry","dispatching"].includes(prior?.state)&&prior.expiresAt>now&&prior.retryAt>now){
+  if(!test&&!confirmed&&["retry","dispatching"].includes(prior?.state)&&prior.expiresAt>now&&prior.retryAt>now){
    result.waiting++;
-   if(fresh.length)await putPushRecord(env,sub.user,sub.endpoint,"news",{...prior,pending:matched,scanAt:scanStart});
+   if(fresh.length)await putPushRecord(env,sub.user,sub.endpoint,"news",{...prior,dispatchedIds:dispatched,pending:matched,scanAt:scanStart});
    continue;
   }
-  const attempt=test?1:(held.length?(prior.attempt||0)+1:1);
+  const attempt=test?1:(!confirmed&&held.length?(prior.attempt||0)+1:1);
   const deliveryId=crypto.randomUUID();
-  const data=test?{title:"The Capital Ledger · Test alert",body:"Server delivery test. No news event was created.",url:"/?notifications=1",tag:"ledger-test-"+deliveryId,deliveryId}:{title:matched.length===1?"The Capital Ledger · New alert":"The Capital Ledger · "+matched.length+" new events",body:matched.length===1?matched[0].title.slice(0,300):matched.slice(0,2).map(x=>x.title).join(" · ").slice(0,300),url:"/?notifications=1",tag:"ledger-"+matched[0].id.slice(0,16),deliveryId};
+  // Keep the tag anchored to queue order but lead the preview with urgent events.
+  const urgent=[],regular=[];
+  for(const n of matched)(editorial(n.title).urgent?urgent:regular).push(n);
+  const preview=[...urgent,...regular];
+  const data=test?{title:"The Capital Ledger · Test alert",body:"Server delivery test. No news event was created.",url:"/?notifications=1",tag:"ledger-test-"+deliveryId,deliveryId}:{title:matched.length===1?"The Capital Ledger · New alert":"The Capital Ledger · "+matched.length+" new events",body:matched.length===1?matched[0].title.slice(0,300):preview.slice(0,2).map(x=>x.title).join(" · ").slice(0,300),url:"/?notifications=1",tag:"ledger-"+matched[0].id.slice(0,16),deliveryId};
   const report={at:new Date(now).toISOString(),deliveryId,attempt,matched:matched.length,state:"failed",status:null,reason:"Delivery failed",scanAt:scanStart};
   // Persist the batch before I/O. A killed Worker can resume it on a quiet tick.
   // The client tag stays tied to the first event, so replay of an interrupted
@@ -201,7 +215,7 @@ export async function sendPush(env,items,test=null){
     const latest=await pushRecord(tx,sub.user,sub.endpoint);
     if(latest.news?.deliveryId!==prior?.deliveryId||latest.news?.state!==prior?.state)return false;
     const path=await deliveryPath(sub.user,sub.endpoint);
-    await tx.BUCKET.put(path,JSON.stringify({...latest,news:{...report,state:"dispatching",pending:matched,acceptedIds:[...accepted],retryAt:now+300000,expiresAt:now+21600000}}));
+    await tx.BUCKET.put(path,JSON.stringify({...latest,news:{...report,state:"dispatching",dispatchedIds:matched.map(n=>n.id),pending:matched,acceptedIds:[...accepted],retryAt:now+300000,expiresAt:now+21600000}}));
     return true;
    });
    if(!claim){result.waiting++;continue}
@@ -211,7 +225,7 @@ export async function sendPush(env,items,test=null){
   try{
    const aud=new URL(sub.endpoint).origin,header=b64u(te.encode(JSON.stringify({typ:"JWT",alg:"ES256"}))),payload=b64u(te.encode(JSON.stringify({aud,exp:Math.floor(now/1000)+3600,sub:env.PUBLIC_ORIGIN||PUSH_CONTACT}))),sig=b64u(await crypto.subtle.sign({name:"ECDSA",hash:"SHA-256"},sign,te.encode(header+"."+payload))),token=header+"."+payload+"."+sig;
    step="encryption";const encrypted=await encryptPush(sub,data);step="transport";
-   const r=await fetch(sub.endpoint,{method:"POST",redirect:"error",signal:AbortSignal.timeout(8000),headers:{Authorization:"vapid t="+token+", k="+key.publicKey,"Content-Encoding":"aes128gcm","Content-Type":"application/octet-stream",TTL:"21600",Urgency:"normal"},body:encrypted});
+   const r=await fetch(sub.endpoint,{method:"POST",redirect:"error",signal:AbortSignal.timeout(8000),headers:{Authorization:"vapid t="+token+", k="+key.publicKey,"Content-Encoding":"aes128gcm","Content-Type":"application/octet-stream",TTL:"21600",Urgency:urgent.length?"high":"normal"},body:encrypted});
    report.status=r.status;
    result.statuses[r.status]=(result.statuses[r.status]||0)+1;
    // Classify safely, never persist provider bodies, URLs or credentials.
@@ -229,14 +243,14 @@ export async function sendPush(env,items,test=null){
     if([400,401,403].includes(r.status)){report.state="repair";if(!test){report.pending=matched;report.expiresAt=now+21600000}}
     if(!test&&(r.status===429||r.status>=500)&&attempt<3){
      const delay=Math.max(300000,Math.min(1800000,(Number(r.headers.get("Retry-After"))||0)*1000));
-     report.state="retry";report.pending=matched;report.retryAt=now+delay;report.expiresAt=held.length?prior.expiresAt:now+3600000;
+     report.state="retry";report.pending=matched;report.retryAt=now+delay;report.expiresAt=!confirmed&&held.length?prior.expiresAt:now+3600000;
      result.waiting++;
     }
    }
   }catch(e){
    result.failed++;
    report.reason=e?.name==="TimeoutError"?"Provider timed out; delivery unknown":step==="transport"?"Push transport failed; delivery unknown":"Push "+step+" failed";
-   report.state=step==="transport"?"unknown":"repair";if(!test){report.acceptedIds=[...accepted];if(report.state==="repair"){report.pending=matched;report.expiresAt=now+21600000}}
+   report.state=step==="transport"?"unknown":"repair";if(!test){report.acceptedIds=[...accepted];if(report.state==="unknown")report.dispatchedIds=matched.map(n=>n.id);if(report.state==="repair"){report.pending=matched;report.expiresAt=now+21600000}}
   }
   // Tests must not replace an automatic delivery record or its retry queue.
   await putPushRecord(env,sub.user,sub.endpoint,test?"test":"news",report);
