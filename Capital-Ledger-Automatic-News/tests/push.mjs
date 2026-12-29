@@ -129,3 +129,27 @@ test('Committed notification feed recovers skipped dispatch on a quiet tick, no 
   assert.equal(calls,1)
  }finally{Date.now=original}
 })
+
+test('A late receipt covers only the events sent before the Worker stopped',async()=>{
+ const f=await fixture(),now=Date.now(),deliveryId=crypto.randomUUID()
+ const path='push-delivery-v2/'+await hash(OWNER)+'/'+await hash(endpoint)+'.json'
+ const next={...notice,id:'e'.repeat(64),title:'Acme issues ₹250 crore in secured debentures'}
+ await f.put(path,{news:{state:'dispatching',deliveryId,matched:1,attempt:2,pending:[notice],retryAt:now+300000,expiresAt:now+3600000}})
+ assert.equal((await sendPush(f.env,[next])).waiting,1)
+ assert.equal((await f.req('/api/push/receipt',{endpoint,deliveryId})).status,200)
+ let sent=[]
+ f.responses.set(endpoint,async opts=>{sent.push(await f.decrypt(opts));return new Response(null,{status:201})})
+ await sendPush(f.env,[])
+ assert.deepEqual(sent.map(x=>x.body),[next.title])
+ const record=(await f.get(path)).news
+ assert.equal(record.attempt,1)
+ assert.deepEqual(record.acceptedIds,[notice.id,next.id])
+ assert.equal((await sendPush(f.env,[notice,next])).sent,0)
+})
+test('An urgent financial risk leads a grouped notification without sending twice',async()=>{
+ const f=await fixture(),risk={...notice,id:'d'.repeat(64),title:'Acme defaults on ₹100 crore debt repayment'}
+ let packets=[]
+ f.responses.set(endpoint,async opts=>{packets.push([opts.headers.Urgency,(await f.decrypt(opts)).body]);return new Response(null,{status:201})})
+ await sendPush(f.env,[notice,risk,risk])
+ assert.deepEqual(packets,[['high',risk.title+' · '+notice.title]])
+})
