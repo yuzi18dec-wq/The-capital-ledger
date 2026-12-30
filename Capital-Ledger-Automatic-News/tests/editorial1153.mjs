@@ -1,6 +1,6 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {editorial,financial} from '../worker/brief.js'
+import {editorial,financial,checkedBrief} from '../worker/brief.js'
 import {LedgerEvents} from '../worker/events.js'
 const now=Date.parse('2026-12-26T09:05:00Z')
 test('Production-shaped NSE/BSE disclosures collapse, keeping substantive revisions and other issuers',()=>{
@@ -57,4 +57,13 @@ test('V11.7 merges same event but keeps new figures, directions and reversals',(
  assert.equal(idx.add(row(4,'EU slaps 10% tariffs on steel')),false)
  assert.ok(idx.add(row(5,'EU lifts 10% tariffs on steel')))
  assert.ok(idx.add(row(6,'EU imposes 20% tariffs on steel')))
+})
+
+test('World coverage distinguishes price changes from disruptions and explains fiscal decisions',()=>{
+ const bill='Senate passes $500 billion spending bill'
+ assert.match(checkedBrief(bill)[1],/treasury needs to borrow/)
+ for(const t of ['Crude oil prices close higher','Gas stocks close lower','Bank president resigns','Vice president of operations resigns'])
+  assert.ok(!editorial(t).global,t)
+ for(const t of ['Ceasefire collapses following new clashes','Drone attack halts oil shipments at major port'])
+  assert.ok(editorial(t).global,t)
 })
