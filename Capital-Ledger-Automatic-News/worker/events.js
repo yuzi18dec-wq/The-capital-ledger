@@ -59,9 +59,16 @@ export class LedgerEvents {
    .replace(/(\d)\.0+(?=\D|$)/g,'$1')
    .replace(/[^\p{L}\p{N}%₹$€£.]+/gu,' ').replace(/\.(?!\d)/g,' ').replace(/\s+/g,' ').trim()
   if(/\brbi\b/.test(title)&&/\bapprove\b/.test(title)&&/\bstake\b/.test(title))title=title.replace(/\bacquire\b/g,' ')
+  // Publisher suffixes and live-blog opening labels are not new events.
+  // Leave closes, futures, reversals, corrections and all figures intact.
+  title=title.replace(/\s+(?:al jazeera|france 24|bbc news|the indian express)$/,'')
+  if(/\b(?:nasdaq|sensex|nifty|s p 500|dow jones|stock market)\b/.test(title))
+   title=title.replace(/^(?:us |india )?stock markets? live (?:updates? )?/,'').replace(/\b(?:at (?:the )?open|in early (?:trade|trading))\b/g,' ').replace(/\s+/g,' ').trim()
+  if(/\b(?:sanctions|tariffs?|export controls?|trade restrictions?)\b/.test(title))
+   title=title.replace(/\b(?:united states|u s)\b/g,'us').replace(/\beuropean union\b/g,'eu').replace(/\b(?:slaps?|imposes?|imposed|levies)\b/g,'impose').replace(/\b(?:removes?|lifts?|lifted)\b/g,'lift')
   const words=title.match(/[\p{L}]+/gu)||[]
   const facts=(title.match(/\d+(?:\.\d+)?|[%₹$€£]|\b(?:crore|million|billion|lakh|bps|trillion)\b/g)||[]).sort().join(',')
-  const stages=Array.from(new Set(words.filter(w=>/^(?:correction|revised|revises|clarifies|amended|amends|withdraws|denies|rejects?|revoked|cancelled|not|no|may|likely|plans?|proposes?|seeks?|approves?|agrees?|completes?|completed|closes?|listed|listing|allotment|filed|files|opens?|falls?|drops?|cuts?|rises?|gains?|up|down|loss|profit|sell|acquire|raise|win)$/.test(w)))).sort().join(',')
+  const stages=Array.from(new Set(words.filter(w=>/^(?:impose|lift|ceasefire|correction|revised|revises|clarifies|amended|amends|withdraws|denies|rejects?|revoked|cancelled|not|no|may|likely|plans?|proposes?|seeks?|approves?|agrees?|completes?|completed|closes?|listed|listing|allotment|filed|files|opens?|falls?|drops?|cuts?|rises?|gains?|up|down|loss|profit|sell|acquire|raise|win)$/.test(w)))).sort().join(',')
   const tokens=new Set(words.filter(w=>w.length>=2&&!/^(?:the|by|in|to|of|on|from|for|and|with|an|as|its|at|after|gets?|news|announces?|announced|details|update|here|what|know|all|about|today|check|how|why|more|than|into|million|billion|crore|lakh|trillion)$/.test(w)))
   const recurring=/\b(?:daily|weekly|morning|closing|auction|report|roundup|snapshot|wrap|dividend|market today|trading window)\b/.test(title)
   // Match agency actions across time zones without merging market reactions or revisions.
