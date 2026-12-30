@@ -42,7 +42,15 @@ export function brief(title,...details){
  let summary=detail?.replace(/^.{1,130}? has informed the (?:stock )?exchange (?:about|regarding) ['"]?(?:intimation regarding )?/i,'').replace(/['"]\.?$/,'').replace(/\bMTPA\b/gi,'million tonnes a year').replace(/\bYoY\b/gi,'year on year').replace(/\bQoQ\b/gi,'from the previous quarter')
  let impact='',risk=''
  const explain=(effect,downside)=>{impact=effect;risk=downside}
- if(/\b(?:cyber ?fraud|cyberattack|bank fraud|siphoning|data breach)\b/i.test(title)){
+ if(/\b(?:strait of hormuz|red sea|suez canal|shipping lanes?|oil tankers?|black sea ports?|oil exports?|lng shipments?)\b/i.test(title)){
+  explain('A change in route availability can move freight costs and delivery times.','Longer voyages or higher insurance costs could raise the landed cost of imports.')
+ }else if(/\b(?:sanctions?|embargo|export controls?|export restrictions?)\b/i.test(title)){
+  explain('Trade restrictions can change who can buy, sell or finance the affected goods.','The impact depends on the effective date, exemptions and alternative suppliers.')
+ }else if(/\b(?:confidence vote|no confidence|coalition collaps\w*|election|budget bill|debt ceiling|government shutdown)\b/i.test(title)){
+  explain('A change in political control or funding can alter the timing of taxes, spending and borrowing.','The policy impact depends on which measures actually take effect.')
+ }else if(/\b(?:ceasefire|peace deal|blockade|invasion|declaration of war)\b/i.test(title)){
+  explain('Changes in conflict risk can affect energy supplies and transport insurance.','The effect depends on whether production or trade routes are disrupted.')
+ }else if(/\b(?:cyber ?fraud|cyberattack|bank fraud|siphoning|data breach)\b/i.test(title)){
   summary||=title
   explain('Recoveries and reimbursement obligations determine the eventual cost.','The amount involved may differ from the final loss. Affected accounts may require additional controls.')
  }else if(/\b(?:begin|start|commence|begins|starts|commences) (?:commercial )?production\b/i.test(title)){
@@ -287,7 +295,22 @@ export function editorial(title, tier=2, age=0){
  const hardAdvice=/\b(?:stocks? to buy|stock recommendations?|opportunity to buy|do you own\b.{0,35}target price|(?:price|return) targets? for your|your (?:portfolio|sip|investment)|(?:portfolio|sip) on track|best mutual funds|what you can do|how to invest|how to make money|worst (?:nifty|sensex|stock) (?:losers|performers) of|top (?:nifty|sensex|stock) (?:gainers|performers) of|year[ -]end(?:er)?|year in review)\b/i.test(t)
  if(hardAdvice)return excluded('Advice or retrospective')
  const education=/\b(?:how to|stocks? to buy|why you should|should you buy|top picks|multibagger|best stocks|target prices?|stock recommendations?|buy or sell|what to expect|blueprint|case study|lessons from)\b/i.test(t)
+ if(!filing&&/\b(?:markets? holidays?|markets? (?:open|closed) (?:today|tomorrow)|holiday calendar|stocks? to (?:watch|be in focus))\b/i.test(t)&&!debt&&!urgent)return excluded('Calendar or preview')
+ // Restrict politics to consequential outcomes, policy decisions or actual disruptions.
+ const politics=!filing&&!/\b(?:club|fifa|icc|football|cricket)\b/i.test(t)&&/\b(?:elections?|runoff|confidence vote|no confidence|government shutdown|government|parliament|coalition|president|prime minister|congress|senate|cabinet|resigns?|ousted|coup)\b/i.test(t)
+ const routes=/\b(?:oil|crude|refiner\w*|gas|lng|ports?|shipping|pipeline|tankers?|strait of hormuz|suez canal|red sea|grain exports?|airspace|semiconductors?)\b/i.test(t)
+ const disruption=routes&&/\b(?:blockade|block\w*|shut\w*|closes?|closed|halts?|halted|disrupt\w*|attack\w*|strikes?|resumes?|reopens?|suspends?|rerout\w*)\b/i.test(t)
+ const enacted=/\b(?:approv\w*|signs?|signed|impos\w*|adopt\w*|lifts?|passes|passed|reject\w*|suspend\w*|tighten\w*|restrict\w*|ban\w*|revok\w*|introduc\w*|agrees?|agreed|takes? effect|ends?|announc\w*)\b/i.test(t)
+ const fiscal=politics&&enacted&&/\b(?:budget|debt ceiling|tax\w*|spending|stimulus|funding bill|government shutdown|subsid\w*|pension reform|privati[sz]ation)\b/i.test(t)
+ const transition=politics&&/\b(?:presidential|parliamentary|general|national|snap) election\w*\b|\b(?:prime minister|president|ruling coalition|confidence vote|no confidence|military coup|ruling party|parliamentary majority|opposition party)\b/i.test(t)&&/\b(?:wins?|won|defeats?|loses?|lost|resigns?|resigned|ousted|collaps\w*|topples?|overthrown|takes power|falls)\b/i.test(t)
+ const conflict=/\b(?:ceasefire|peace (?:deal|agreement)|embargo|export controls?|export restrictions?|trade pact|defence spending|defense spending|sanctions?|tariffs?|asset freeze)\b/i.test(t)&&enacted
+ const speculation=/\b(?:if|could|might|may|polls? suggest|poll shows|opinion|explainer|expected to|what (?:would|if)|projected to|campaign|rumou?rs?|denies|seeks?|urges?)\b/i.test(t)
+ if(!filing&&!education&&!commentary&&!speculation&&!/\b(?:football|cricket|sports?|film|award show|local election)\b/i.test(t)&&(disruption||conflict||transition||fiscal)){
+  const urgent=disruption||/\b(?:coup|government shutdown|blockade)\b/i.test(t)
+  return {main:true,public:true,routine:false,urgent,debt,funding,global:true,score:urgent?96:85,reason:disruption?'Trade and energy disruption':fiscal?'Fiscal policy':transition?'Political transition':'Geopolitics'}
+ }
  const materialMove=/\b(?:nifty|sensex|nasdaq|dow jones|s&p 500|stocks?|shares?|equities|bond yields?|rupee|dollar|gold|silver|crude oil|brent|bitcoin|crypto|commodities)\b.{0,100}\b(?:rises?|rose|falls?|fell|jumps?|surges?|drops?|slides?|slips?|gains?|rall(?:y|ies)|sinks?|climbs?|weakens?|strengthens?|hits?|trade[sd]?|ends?|closes?|opens?|down|up|record|selloff|higher|lower|steady)\b/i.test(t)||/\b(?:market rally|stock market crash|equity selloff|bond selloff|market correction|currency intervention)\b/i.test(t)
+ if(politics&&speculation&&!materialMove&&!fiscal&&!disruption)return excluded('Political speculation')
  const macro=/\b(?:inflation|gdp|industrial output|retail sales|unemployment|payrolls|trade deficit|foreign exchange reserves|fiscal deficit|consumer price index|wholesale price index|monetary policy|repo rate|interest rates?|policy rates?|economic growth|housing sales|exports?|imports?)\b.{0,90}\b(?:rises?|rose|falls?|fell|grew|grow|shrinks?|slows?|accelerates?|cuts?|hikes?|holds?|retains?|forecast|revis\w*|report\w*|data|release[sd]?|at|to|hit|record|(?:per cent|percent))\b/i.test(t)||/\b(?:rate cut|rate hike|cuts? rates?|hikes? rates?|fomc statement|monetary policy committee|union budget|fiscal package|trade (?:deal|agreement)|tax (?:cut|hike|reform)|tariffs?|export (?:ban|curbs?)|import dut(?:y|ies)|sanctions?)\b/i.test(t)
  const regulatory=/\b(?:rbi|sebi|sec|fed|federal reserve|ecb|central bank|government|regulator|bank of japan|bank of england)\b.{0,100}\b(?:issues?|approv\w*|bans?|imposes?|tightens?|eases?|raises?|cuts?|directs?|proposes?|releases?|orders?|amends?|rules?|framework|directions?|regulations?|circulars?|policy|levies|penal\w*|settles?|fines?)\b/i.test(t)&&/\b(?:bank\w*|financial|securit\w*|invest\w*|credit|funds?|capital|lending|loans?|rate\w*|trade|debt|markets?|exchange|gold|bullion|deposit\w*|tax|tariff\w*|monetary|inflation|broker\w*|payment\w*|liquidity|insurance)\b/i.test(t)
  const operations=/\b(?:wins?|won|secures?|secured|bags?|bagged|awarded|signs?|signed)\b.{0,75}\b(?:contracts?|orders?|projects?|deal)\b|\b(?:capex|capital expenditure|capacity expansion|expansion plan|production cuts?|cuts? (?:oil|gas|steel) production|commercial production|plant shutdown|factory shutdown|starts? production|begin\w* production|layoffs?|job cuts?|stake sale|divestment|demerger|merger|restructuring|buyback|stock split|bonus issue|dividend declared|declares? .{0,25}dividend)\b/i.test(t)
