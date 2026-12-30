@@ -46,9 +46,11 @@ export function brief(title,...details){
   explain('A change in route availability can move freight costs and delivery times.','Longer voyages or higher insurance costs could raise the landed cost of imports.')
  }else if(/\b(?:sanctions?|embargo|export controls?|export restrictions?)\b/i.test(title)){
   explain('Trade restrictions can change who can buy, sell or finance the affected goods.','The impact depends on the effective date, exemptions and alternative suppliers.')
- }else if(/\b(?:confidence vote|no confidence|coalition collaps\w*|election|budget bill|debt ceiling|government shutdown)\b/i.test(title)){
+ }else if(/\b(?:spending bill|funding bill|defen[cs]e spending|stimulus package|appropriations bill)\b/i.test(title)){
+  explain('Public spending can change demand for government contracts and the amount the treasury needs to borrow.','The size and timing depend on final approval and how the spending is funded.')
+ }else if(/\b(?:confidence vote|no confidence|coalition collaps\w*|elections?|military coup|prime minister resigns|budget bill|debt ceiling|government shutdown)\b/i.test(title)){
   explain('A change in political control or funding can alter the timing of taxes, spending and borrowing.','The policy impact depends on which measures actually take effect.')
- }else if(/\b(?:ceasefire|peace deal|blockade|invasion|declaration of war)\b/i.test(title)){
+ }else if(/\b(?:ceasefire|peace deal|blockade|invasion|declaration of war|declare[sd]? war on)\b/i.test(title)){
   explain('Changes in conflict risk can affect energy supplies and transport insurance.','The effect depends on whether production or trade routes are disrupted.')
  }else if(/\b(?:cyber ?fraud|cyberattack|bank fraud|siphoning|data breach)\b/i.test(title)){
   summary||=title
@@ -299,11 +301,12 @@ export function editorial(title, tier=2, age=0){
  // Restrict politics to consequential outcomes, policy decisions or actual disruptions.
  const politics=!filing&&!/\b(?:club|fifa|icc|football|cricket)\b/i.test(t)&&/\b(?:elections?|runoff|confidence vote|no confidence|government shutdown|government|parliament|coalition|president|prime minister|congress|senate|cabinet|resigns?|ousted|coup)\b/i.test(t)
  const routes=/\b(?:oil|crude|refiner\w*|gas|lng|ports?|shipping|pipeline|tankers?|strait of hormuz|suez canal|red sea|grain exports?|airspace|semiconductors?)\b/i.test(t)
- const disruption=routes&&/\b(?:blockade|block\w*|shut\w*|closes?|closed|halts?|halted|disrupt\w*|attack\w*|strikes?|resumes?|reopens?|suspends?|rerout\w*)\b/i.test(t)
+ const physical=/\b(?:ports?|terminals?|routes?|shipping|pipelines?|tankers?|strait|canal|sea|exports?|airspace|supply|refiner\w*|production|flows?|shipments?|infrastructure|facilit\w*)\b/i.test(t)
+ const disruption=routes&&physical&&/\b(?:blockades?|blocked|blocks|shuts?|shutdown|closes?|closed|halts?|halted|disrupt\w*|attack\w*|strikes?|resumes?|reopens?|suspends?|rerout\w*)\b/i.test(t)
  const enacted=/\b(?:approv\w*|signs?|signed|impos\w*|adopt\w*|lifts?|passes|passed|reject\w*|suspend\w*|tighten\w*|restrict\w*|ban\w*|revok\w*|introduc\w*|agrees?|agreed|takes? effect|ends?|announc\w*)\b/i.test(t)
  const fiscal=politics&&enacted&&/\b(?:budget|debt ceiling|tax\w*|spending|stimulus|funding bill|government shutdown|subsid\w*|pension reform|privati[sz]ation)\b/i.test(t)
- const transition=politics&&/\b(?:presidential|parliamentary|general|national|snap) election\w*\b|\b(?:prime minister|president|ruling coalition|confidence vote|no confidence|military coup|ruling party|parliamentary majority|opposition party)\b/i.test(t)&&/\b(?:wins?|won|defeats?|loses?|lost|resigns?|resigned|ousted|collaps\w*|topples?|overthrown|takes power|falls)\b/i.test(t)
- const conflict=/\b(?:ceasefire|peace (?:deal|agreement)|embargo|export controls?|export restrictions?|trade pact|defence spending|defense spending|sanctions?|tariffs?|asset freeze)\b/i.test(t)&&enacted
+ const transition=politics&&!/\b(?:vice president|company president|bank president|president of the board|president of the company|president of the bank)\b/i.test(t)&&/\b(?:presidential|parliamentary|general|national|snap) election\w*\b|\b(?:prime minister|president|ruling coalition|confidence vote|no confidence|military coup|ruling party|parliamentary majority|opposition party)\b/i.test(t)&&/\b(?:wins?|won|defeats?|loses?|lost|resigns?|resigned|ousted|collaps\w*|topples?|overthrown|takes power|falls)\b/i.test(t)
+ const conflict=/\b(?:ceasefire|peace (?:deal|agreement)|embargo|export controls?|export restrictions?|trade pact|defence spending|defense spending|sanctions?|tariffs?|asset freeze)\b/i.test(t)&&enacted||/\b(?:declares? war on|declared war on|launches (?:a )?(?:full scale )?invasion of|ceasefire (?:begins|collapses|expires))\b/i.test(t)
  const speculation=/\b(?:if|could|might|may|polls? suggest|poll shows|opinion|explainer|expected to|what (?:would|if)|projected to|campaign|rumou?rs?|denies|seeks?|urges?)\b/i.test(t)
  if(!filing&&!education&&!commentary&&!speculation&&!/\b(?:football|cricket|sports?|film|award show|local election)\b/i.test(t)&&(disruption||conflict||transition||fiscal)){
   const urgent=disruption||/\b(?:coup|government shutdown|blockade)\b/i.test(t)
