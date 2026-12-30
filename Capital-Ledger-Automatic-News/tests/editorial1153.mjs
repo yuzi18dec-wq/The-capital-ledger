@@ -1,6 +1,6 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {editorial,financial,checkedBrief} from '../worker/brief.js'
+import {editorial,financial,checkedBrief,presentEdition} from '../worker/brief.js'
 import {LedgerEvents} from '../worker/events.js'
 const now=Date.parse('2026-12-26T09:05:00Z')
 test('Production-shaped NSE/BSE disclosures collapse, keeping substantive revisions and other issuers',()=>{
@@ -66,4 +66,15 @@ test('World coverage distinguishes price changes from disruptions and explains f
   assert.ok(!editorial(t).global,t)
  for(const t of ['Ceasefire collapses following new clashes','Drone attack halts oil shipments at major port'])
   assert.ok(editorial(t).global,t)
+})
+
+test('World wire noise stays out of reader, placement and alerts without deleting history',()=>{
+ const rows=["'Rig and die': Nigeria's controversial social media slogan against voter fraud",
+ "Trump’s tariffs have been ‘abject failure’ in achieving any goals: Experts",
+ 'Court upholds death penalty in murder case'].map((t,i)=>['Research','Report | tier=2 | event=a'+i,t,'','','','https://www.bbc.com/'+i])
+ for(const row of rows)assert.ok(!editorial(row[2]).public&&!financial({title:row[2],tier:2}))
+ assert.equal(presentEdition({stories:rows},{}).stories.length,0)
+ assert.equal(presentEdition({stories:rows}).stories.length,3)
+ for(const h of ['Banks report ₹500 crore fraud','Sensex falls 1% on tariff threats','EU imposes sanctions after election fraud'])
+  assert.equal(editorial(h).main,true,h)
 })
