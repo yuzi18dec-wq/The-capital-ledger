@@ -228,7 +228,7 @@ test('All configured sources rotate in one hour on 12 scheduled ticks, without d
   if(!i)assert.equal(s.newStories,1)
   assert.ok(s.fetches<=12)
  }
- assert.equal(s.coverage.total,28);assert.equal(s.coverage.recent,feeds.length)
+ assert.equal(s.coverage.total,31);assert.equal(s.coverage.recent,feeds.length)
 })
 import {closePrices} from '../worker/market.js'
 test('Closing prices require complete membership and exact session, no invented observation hour',()=>{
@@ -323,14 +323,14 @@ test('Feed rotation skips cooldowns fairly, probes additions once and resumes at
  const health={Moneycontrol:{retryAt:base+3600000},'Financial Express':{retryAt:base+3600000}}
  const checked={},seen=new Set()
  let cursor=feeds.findIndex(f=>f[0]==='Moneycontrol')
- for(let i=0;i<7;i++){
+ for(let i=0;i<8;i++){
   const plan=feedPlan(cursor,health,base+i*300000,checked)
   assert.equal(new Set(plan.group.map(f=>f[0])).size,4)
-  if(!i)assert.deepEqual(plan.group.slice(0,3),feeds.slice(-5,-2))
+  if(!i)assert.deepEqual(plan.group.slice(0,3),feeds.slice(-8,-5))
   for(const [name] of plan.group){assert.ok(!health[name]);seen.add(name);checked[name]=iso(base)}
   cursor=plan.next
  }
- assert.equal(seen.size,26)
+ assert.equal(seen.size,29)
  const blocked=Object.fromEntries(feeds.map(([k])=>[k,{retryAt:base+100}]))
  assert.equal(feedPlan(0,blocked,base,{}).group.length,0)
  assert.deepEqual(feedPlan(0,blocked,base+100,checked).group,feeds.slice(0,4))
