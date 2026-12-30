@@ -34,3 +34,27 @@ test('Materiality is independent of source credibility; routine and unwanted top
   for(const t of excluded)assert.ok(editorial(t,tier).excluded&&!financial({title:t,tier}),t)
  }
 })
+
+test('V11.7 selects consequential geopolitical, political and fiscal events',()=>{
+ for(const title of [
+  'Senate passes $500 billion spending bill','Drone attack halts oil tanker traffic in Red Sea',
+  'Iran and Israel agree to a ceasefire','Japan election: ruling party wins majority',
+  'Coalition collapses after confidence vote','EU imposes sanctions on Russian banks'
+ ])assert.equal(editorial(title).global,true,title)
+ for(const title of ['US president may impose new tariffs on China','Sports club president resigns','Election campaign draws crowd at rally',
+ 'US Stock markets holiday 31st Dec 2026: Are Nasdaq, S&P 500 and Dow Jones open or closed on New Year’s Eve?',
+ 'Example Limited — Trading Window','Example Limited — Acquisition','ABC ETF — MF NAV as on 30 December'])
+ assert.equal(editorial(title).main,false,title)
+})
+test('V11.7 merges same event but keeps new figures, directions and reversals',()=>{
+ const row=(i,t)=>['Global','Report | event=var'+i+' | published='+now,t,'','','','https://www.bbc.com/story/'+i]
+ const idx=new LedgerEvents()
+ const title='US Stock Market live: S&P 500, Nasdaq rise as AI stocks rebound ahead of Fed minutes'
+ assert.ok(idx.add(row(0,title)))
+ assert.equal(idx.add(row(1,title.replace('rise as','rise at open as'))),false)
+ assert.ok(idx.add(row(2,title.replace('rise as','fall as'))))
+ assert.ok(idx.add(row(3,'European Union imposes 10% tariffs on steel')))
+ assert.equal(idx.add(row(4,'EU slaps 10% tariffs on steel')),false)
+ assert.ok(idx.add(row(5,'EU lifts 10% tariffs on steel')))
+ assert.ok(idx.add(row(6,'EU imposes 20% tariffs on steel')))
+})
