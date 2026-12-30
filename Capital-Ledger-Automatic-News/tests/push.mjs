@@ -206,3 +206,13 @@ test('News and test receipts are independent, idempotent and reject stale IDs',a
  assert.equal(after.newsReceipt.deliveryId,news)
  assert.deepEqual(before,after.newsReceipt)
 })
+
+test('Two source copies produce one alert and the reversal is still sent',async()=>{
+ const f=await fixture(),packets=[]
+ f.responses.set(endpoint,async opt=>{packets.push(await f.decrypt(opt));return new Response(null,{status:201})})
+ const n=(id,title)=>({id:id.repeat(64),title,category:'Global',eventMeta:'Report | event='+id+' | published='+Date.now(),eventLink:'https://www.bbc.com/news/'+id})
+ await sendPush(f.env,[n('a','European Union imposes 10% tariffs on steel'),n('b','EU slaps 10% tariffs on steel')])
+ assert.equal(packets[0].body,'European Union imposes 10% tariffs on steel')
+ await sendPush(f.env,[n('b','EU slaps 10% tariffs on steel'),n('c','EU lifts 10% tariffs on steel')])
+ assert.equal(packets[1].body,'EU lifts 10% tariffs on steel')
+})
