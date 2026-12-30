@@ -185,7 +185,7 @@ export function presentEdition(data,cache={}){
  const seen=new Set()
  return {...data,stories:data.stories.filter(s=>{
   if(!current||!Array.isArray(s)||!s[1]?.includes(' | tier='))return true
-  if(!s[1].includes(' | tier=1')&&offTopic(s[2]))return false
+  if(!s[1].includes(' | tier=1')&&(offTopic(s[2])||editorial(s[2]).worldNoise))return false
   const k=alias(s)
   if(!k)return true
   if(seen.has(k))return false
@@ -268,6 +268,9 @@ export function editorial(title, tier=2, age=0){
  const t=(filing?subject:String(title)).replace(/[-–—_/]/g,' ').replace(/\s+/g,' ').trim()
  const personal=(reason,extra={})=>({main:false,public:false,routine:true,personal:true,nav:false,debt:false,funding:false,urgent:false,score:0,reason,...extra})
  const excluded=reason=>({main:false,public:false,routine:false,excluded:true,debt:false,funding:false,urgent:false,score:0,reason})
+ // Broad news feeds also use "fraud" and "penalty" outside financial reporting.
+ const unrelated=/\b(?:(?:voter|electoral|election|ballot|visa|immigration|academic|exam|identity|passport) fraud|death penalty|penalty shootout|penalty kick)\b/i.test(t)
+ if(!filing&&unrelated&&!/\b(?:bond yields?|currency|stocks?|shares?|banking|bank fraud|trade|imposes? sanctions|exports?|imports?|debt|financial markets?|investor losses)\b/i.test(t))return {...excluded('Non-financial legal or political story'),worldNoise:true}
  // Fund names often contain index names and "IPO". Classify the filing first.
  if(/\b(?:declaration|disclosure|statement|publication|intimation)\s+(?:of\s+)?(?:(?:mf|mutual fund|isif|daily)\s+)?(?:n\.?a\.?v\.?s?\b|net asset values?\b)|\b(?:navs?|net asset values?)\s+(?:as (?:on|of)|for|dated|declaration|disclosure)\b|^(?:(?:mf|isif) )?nav$/i.test(subject))
   return personal('Fund NAV',{nav:true})
@@ -303,7 +306,7 @@ export function editorial(title, tier=2, age=0){
  const routes=/\b(?:oil|crude|refiner\w*|gas|lng|ports?|shipping|pipeline|tankers?|strait of hormuz|suez canal|red sea|grain exports?|airspace|semiconductors?)\b/i.test(t)
  const physical=/\b(?:ports?|terminals?|routes?|shipping|pipelines?|tankers?|strait|canal|sea|exports?|airspace|supply|refiner\w*|production|flows?|shipments?|infrastructure|facilit\w*)\b/i.test(t)
  const disruption=routes&&physical&&/\b(?:blockades?|blocked|blocks|shuts?|shutdown|closes?|closed|halts?|halted|disrupt\w*|attack\w*|strikes?|resumes?|reopens?|suspends?|rerout\w*)\b/i.test(t)
- const enacted=/\b(?:approv\w*|signs?|signed|impos\w*|adopt\w*|lifts?|passes|passed|reject\w*|suspend\w*|tighten\w*|restrict\w*|ban\w*|revok\w*|introduc\w*|agrees?|agreed|takes? effect|ends?|announc\w*)\b/i.test(t)
+ const enacted=/\b(?:approv\w*|signs?|signed|impos\w*|slaps?|levies|adopt\w*|lifts?|passes|passed|reject\w*|suspend\w*|tighten\w*|restrict\w*|ban\w*|revok\w*|introduc\w*|agrees?|agreed|takes? effect|ends?|announc\w*)\b/i.test(t)
  const fiscal=politics&&enacted&&/\b(?:budget|debt ceiling|tax\w*|spending|stimulus|funding bill|government shutdown|subsid\w*|pension reform|privati[sz]ation)\b/i.test(t)
  const transition=politics&&!/\b(?:vice president|company president|bank president|president of the board|president of the company|president of the bank)\b/i.test(t)&&/\b(?:presidential|parliamentary|general|national|snap) election\w*\b|\b(?:prime minister|president|ruling coalition|confidence vote|no confidence|military coup|ruling party|parliamentary majority|opposition party)\b/i.test(t)&&/\b(?:wins?|won|defeats?|loses?|lost|resigns?|resigned|ousted|collaps\w*|topples?|overthrown|takes power|falls)\b/i.test(t)
  const conflict=/\b(?:ceasefire|peace (?:deal|agreement)|embargo|export controls?|export restrictions?|trade pact|defence spending|defense spending|sanctions?|tariffs?|asset freeze)\b/i.test(t)&&enacted||/\b(?:declares? war on|declared war on|launches (?:a )?(?:full scale )?invasion of|ceasefire (?:begins|collapses|expires))\b/i.test(t)
@@ -313,6 +316,8 @@ export function editorial(title, tier=2, age=0){
   return {main:true,public:true,routine:false,urgent,debt,funding,global:true,score:urgent?96:85,reason:disruption?'Trade and energy disruption':fiscal?'Fiscal policy':transition?'Political transition':'Geopolitics'}
  }
  const materialMove=/\b(?:nifty|sensex|nasdaq|dow jones|s&p 500|stocks?|shares?|equities|bond yields?|rupee|dollar|gold|silver|crude oil|brent|bitcoin|crypto|commodities)\b.{0,100}\b(?:rises?|rose|falls?|fell|jumps?|surges?|drops?|slides?|slips?|gains?|rall(?:y|ies)|sinks?|climbs?|weakens?|strengthens?|hits?|trade[sd]?|ends?|closes?|opens?|down|up|record|selloff|higher|lower|steady)\b/i.test(t)||/\b(?:market rally|stock market crash|equity selloff|bond selloff|market correction|currency intervention)\b/i.test(t)
+ const tradeCommentary=/\b(?:tariffs?|sanctions?|embargo|trade war)\b/i.test(t)&&/\b(?:experts?|analysts?|failure|opinion|commentary|could|might|would|explainer|predictions?|debate|critici[sz]\w*|threatens?|weighs|considers?)\b/i.test(t)
+ if(!filing&&tradeCommentary&&!materialMove&&!disruption&&!/\b(?:exports?|imports?|revenue|prices?|trade deficit)\b.{0,50}\d/i.test(t))return {...excluded('Trade commentary without a fresh development'),worldNoise:true}
  if(politics&&speculation&&!materialMove&&!fiscal&&!disruption)return excluded('Political speculation')
  const macro=/\b(?:inflation|gdp|industrial output|retail sales|unemployment|payrolls|trade deficit|foreign exchange reserves|fiscal deficit|consumer price index|wholesale price index|monetary policy|repo rate|interest rates?|policy rates?|economic growth|housing sales|exports?|imports?)\b.{0,90}\b(?:rises?|rose|falls?|fell|grew|grow|shrinks?|slows?|accelerates?|cuts?|hikes?|holds?|retains?|forecast|revis\w*|report\w*|data|release[sd]?|at|to|hit|record|(?:per cent|percent))\b/i.test(t)||/\b(?:rate cut|rate hike|cuts? rates?|hikes? rates?|fomc statement|monetary policy committee|union budget|fiscal package|trade (?:deal|agreement)|tax (?:cut|hike|reform)|tariffs?|export (?:ban|curbs?)|import dut(?:y|ies)|sanctions?)\b/i.test(t)
  const regulatory=/\b(?:rbi|sebi|sec|fed|federal reserve|ecb|central bank|government|regulator|bank of japan|bank of england)\b.{0,100}\b(?:issues?|approv\w*|bans?|imposes?|tightens?|eases?|raises?|cuts?|directs?|proposes?|releases?|orders?|amends?|rules?|framework|directions?|regulations?|circulars?|policy|levies|penal\w*|settles?|fines?)\b/i.test(t)&&/\b(?:bank\w*|financial|securit\w*|invest\w*|credit|funds?|capital|lending|loans?|rate\w*|trade|debt|markets?|exchange|gold|bullion|deposit\w*|tax|tariff\w*|monetary|inflation|broker\w*|payment\w*|liquidity|insurance)\b/i.test(t)
