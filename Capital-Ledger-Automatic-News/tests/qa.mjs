@@ -228,7 +228,7 @@ test('All configured sources rotate in one hour on 12 scheduled ticks, without d
   if(!i)assert.equal(s.newStories,1)
   assert.ok(s.fetches<=12)
  }
- assert.equal(s.coverage.total,31);assert.equal(s.coverage.recent,feeds.length)
+ assert.equal(s.coverage.total,32);assert.equal(s.coverage.recent,feeds.length)
 })
 import {closePrices} from '../worker/market.js'
 test('Closing prices require complete membership and exact session, no invented observation hour',()=>{
@@ -326,11 +326,11 @@ test('Feed rotation skips cooldowns fairly, probes additions once and resumes at
  for(let i=0;i<8;i++){
   const plan=feedPlan(cursor,health,base+i*300000,checked)
   assert.equal(new Set(plan.group.map(f=>f[0])).size,4)
-  if(!i)assert.deepEqual(plan.group.slice(0,3),feeds.slice(-8,-5))
+  if(!i)assert.deepEqual(plan.group.slice(0,3),feeds.slice(-9,-6))
   for(const [name] of plan.group){assert.ok(!health[name]);seen.add(name);checked[name]=iso(base)}
   cursor=plan.next
  }
- assert.equal(seen.size,29)
+ assert.equal(seen.size,30)
  const blocked=Object.fromEntries(feeds.map(([k])=>[k,{retryAt:base+100}]))
  assert.equal(feedPlan(0,blocked,base,{}).group.length,0)
  assert.deepEqual(feedPlan(0,blocked,base+100,checked).group,feeds.slice(0,4))
@@ -374,4 +374,20 @@ test('Blocked publishers remain visible while alternatives collect real finance 
  assert.deepEqual(s.coverage.alternatives.map(x=>x.available),[true,false])
  assert.equal(s.health.Moneycontrol.failures,48)
  assert.equal(s.rotation.selected.length,4)
+})
+
+test('World feeds fail independently and policy updates reach the edition only once',async()=>{
+ const {env,put,responses,get}=setup()
+ await put('v10-status.json',{coverage:{lastChecked:{'BBC World':iso(base)}}})
+ const feed=name=>feeds.find(f=>f[0]===name)[1]
+ responses.set(feed('France 24'),()=>new Response('',{status:403}))
+ responses.set(feed('Al Jazeera'),()=>new Response(rss(item('European Union slaps 10% tariffs on steel','https://www.aljazeera.com/news/tariff'))))
+ responses.set(feed('Guardian World'),()=>new Response(rss(item('EU imposes 10% tariffs on steel','https://www.theguardian.com/world/tariffs')+item('Senate passes $500 billion spending bill','https://www.theguardian.com/world/budget')+item('Election watchdog investigates voter fraud','https://www.theguardian.com/world/poll'))))
+ const r=await runAuto(env,null,base)
+ assert.equal(r.quality.global,2)
+ assert.equal(r.rejections.Duplicate,1)
+ assert.equal(r.rejections['Off topic'],1)
+ assert.ok(r.errors.includes('France 24 HTTP 403'))
+ assert.equal((await get('edition.json')).stories.length,2)
+ assert.equal((await get('notifications-v1.json')).length,2)
 })
