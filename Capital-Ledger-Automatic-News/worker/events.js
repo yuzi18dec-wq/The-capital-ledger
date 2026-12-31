@@ -21,7 +21,8 @@ export class LedgerEvents {
    return wanted.has(t.id)||!t.day||!Number.isFinite(t.day)||(t.day>=low&&t.day<=high)
   }))
  }
- constructor(rows=[]){
+ constructor(rows=[],groupFilings=false){
+  this.groupFilings=groupFilings
   this.ids=new Map()
   this.keys=new Map()
   this.memo=new WeakMap()
@@ -73,6 +74,11 @@ export class LedgerEvents {
   const recurring=/\b(?:daily|weekly|morning|closing|auction|report|roundup|snapshot|wrap|dividend|market today|trading window)\b/.test(title)
   // Match agency actions across time zones without merging market reactions or revisions.
   let action=''
+  // Display only. Group a short tariff wire with its dated expansion.
+  if(this.groupFilings&&day&&!s[2].includes('?')){
+   const policy=title.match(/^(us|eu|uk|india|china|canada|japan) (to )?(impose|lift) (\d+(?:\.\d+)?)\s*% tariffs? on (?:imports of )?(?:refined )?(copper|steel|aluminium|aluminum|gold|silver|oil)(?: imports)?(?: from (?:january|february|march|april|may|june|july|august|september|october|november|december) \d{1,2}(?: \d{4})?)?$/)
+   if(policy)action=['policy',day,...policy.slice(1)].join('|')
+  }
   const agency=title.match(/\b(s p|fitch|moody s|crisil|icra)\b/)?.[1]
   if(agency&&!facts&&!/\b(?:may|could|denies|after|if|no|not|risk of|revised|correction|outlook|bonds?|notes?|debt|facilit\w*|from|to|watch)\b/.test(title)&&!s[2].includes('?')){
    const issuer=title.match(/^(?:s p|fitch|moody s|crisil|icra)(?: global)?(?: ratings?)? downgrades? ([a-z]{4,})(?: (?:as|amid|due|citing|because|on)\b|$)/)?.[1]
@@ -94,6 +100,13 @@ export class LedgerEvents {
   if(day&&split.length===2){
    const issuer=split[0].replace(/\s*\(\d{5,9}\)\s*$/,'').replace(/[- ]?\$\s*$/,'').replace(/\b(?:limited|ltd|pvt|private)\b\.?/g,' ').replace(/[^\p{L}\p{N}]+/gu,' ').trim().replace(/\s+/g,' ')
    let subject=split[1].replace(/\s*[-–]?\s*xbrl\s*$/,'').replace(/^acquisition\s*\(including agreement to acquire\)$/,'acquisition').replace(/[\s_]+/g,' ').replace(/[. ]+$/,'').trim()
+   // One attachment is often indexed under several security codes.
+   // Group identical generic allotment notices across PDFs only in the
+   // reader and alerts. Distinct documents stay in the underlying archive.
+   if(issuer&&/\b(?:ncds?|non[- ]convertible debentures?)\b/.test(subject)&&/\ballotment\b/.test(subject)&&!/\b(?:series|tranche|amend\w*|correction|revised|further|additional|isin)\b|\d/.test(subject)&&path){
+    action=['filing',day,issuer,subject,this.groupFilings?'allotments':path].join('|')
+   }
+   if(issuer&&/^amalgamation(?:\/| or )merger$/.test(subject))action=['filing',day,issuer,'merger wrapper'].join('|')
    // NSE's Trading Window-XBRL and BSE's verbose closure letter are the same
    // routine disclosure for an issuer/date. Keep genuine changes separate.
    if(/\btrading window\b|\bwindow (?:closure|closing)\b/.test(subject)&&!/\b(?:revis\w*|amend\w*|correct\w*|extend\w*|reopen\w*|withdraw\w*|cancel\w*|clarif\w*|update\w*|change\w*|earlier|further)\b/.test(subject)){
