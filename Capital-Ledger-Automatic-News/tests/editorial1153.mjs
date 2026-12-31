@@ -78,3 +78,58 @@ test('World wire noise stays out of reader, placement and alerts without deletin
  for(const h of ['Banks report ₹500 crore fraud','Sensex falls 1% on tariff threats','EU imposes sanctions after election fraud'])
   assert.equal(editorial(h).main,true,h)
 })
+
+test('Finance desk rejects predictions, ticker churn and nonfinancial keyword collisions at any trust level',()=>{
+ const noise=[
+  'Nifty 50 prediction for tomorrow: Can bulls reclaim 25,500?',
+  'Stock Market Live Updates: Sensex surges over 600 pts, Nifty above 25,250',
+  'Is US stock market open on New Year’s Eve? Holiday details',
+  'Bank shares jump 8% | Experts remain bullish; check target, stop-loss, returns',
+  '6 stocks flashing RSI Trending Up signal',
+  'Smallcap stocks strike back! 10 multibaggers that gave up to 462% returns',
+  'Households warned energy bills will not drop much over cost of grid upgrades',
+  'Team president wins international award','Actor shares how her rise to fame changed life',
+  'Government weighs new export curbs on rare earths','Player wins gold medal after dramatic comeback'
+ ]
+ const finance=['Inflation eases to 3.2% in India','RBI keeps repo rate unchanged','Rupee falls 14 paise against US dollar',
+   'Stock Market Highlights: Sensex ends 703 points higher','Tejas Networks shares surge 6% after signing a supply deal',
+   'EU imposes sanctions on Russian banks','Iran war live: further Hormuz tankers ablaze',
+   'Issuer Ltd (938630) — Allotment of secured redeemable NCDs on private placement basis',
+   'Acme defaults on ₹20 crore loan','Adani Wind bags 1,000 MW orders']
+ const reader=Function('return ('+editorial.toString()+')')()
+ for(const tier of [1,2,3]){
+  for(const t of noise)assert.ok(editorial(t,tier).excluded&&!reader(t,tier).public,t)
+  for(const t of finance)assert.ok(editorial(t,tier).main&&reader(t,tier).main,t)
+ }
+})
+test('Routine paperwork never overrides the watchlist and pure price moves remain secondary',()=>{
+ for(const t of ['DCW Ltd (500117) — In relation to the captioned buyback the company submits the daily report pursuant to Regulation 18',
+ 'Acme — Post Buyback Public Announcement','ABC — ISD for Buyback-Tender Offer','Wipro Limited — Amalgamation OR Merger-XBRL',
+ 'Acme — Quarterly disclosures by listed entities of defaults on payment of interest',
+ 'Example Ltd — Debenture Trustee for NCDs issued on private placement basis has scheduled meeting of Debenture holders']){
+  const r=editorial(t,1)
+  assert.ok(r.routine&&!r.public&&!r.urgent,t)
+ }
+ const price=editorial('Universal Cables shares jump 11% on volume surge')
+ assert.ok(price.public&&!price.main)
+ assert.match(checkedBrief('Acme Ltd (938630) — Allotment of NCDs')[0],/allotted non-convertible debentures/)
+})
+test('Group same-day debt wrappers for display but retain distinct source documents and changes',()=>{
+ const row=(id,code,path,extra='')=>['Companies','Report | event='+id+' | published='+now,'Acme Ltd ('+code+') — Allotment of NCDs'+extra,'','','','https://www.bseindia.com/'+path+'.pdf']
+ const archive=new LedgerEvents(),front=new LedgerEvents([],true)
+ for(const index of [archive,front]){
+  assert.ok(index.add(row(1,938630,'a')))
+  assert.equal(index.add(row(2,938628,'a')),false)
+  assert.equal(index.add(row(3,940947,'b')),index===archive)
+  assert.ok(index.add(row(4,940948,'c',' Series 2')))
+  assert.ok(index.add(row(5,940949,'d',' for ₹500 crore')))
+ }
+})
+test('Group expanded tariff headlines in the reader, preserving reversals and rates',()=>{
+ const idx=new LedgerEvents([],true)
+ const add=(id,t)=>idx.add(['Global','Policy | event='+id+' | published='+now,t,'','','','https://www.bbc.com/'+id])
+ assert.ok(add(1,'US to impose 15% tariff on copper imports'))
+ assert.equal(add(2,'US to impose 15% tariff on imports of refined copper from January 1, 2027'),false)
+ assert.ok(add(3,'US to impose 20% tariff on copper imports'))
+ assert.ok(add(4,'US to lift 15% tariff on copper imports'))
+})
