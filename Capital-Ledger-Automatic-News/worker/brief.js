@@ -42,7 +42,7 @@ export function brief(title,...details){
  let summary=detail?.replace(/^.{1,130}? has informed the (?:stock )?exchange (?:about|regarding) ['"]?(?:intimation regarding )?/i,'').replace(/['"]\.?$/,'').replace(/\bMTPA\b/gi,'million tonnes a year').replace(/\bYoY\b/gi,'year on year').replace(/\bQoQ\b/gi,'from the previous quarter')
  let impact='',risk=''
  const explain=(effect,downside)=>{impact=effect;risk=downside}
- if(/\b(?:strait of hormuz|red sea|suez canal|shipping lanes?|oil tankers?|black sea ports?|oil exports?|lng shipments?)\b/i.test(title)){
+ if(/\b(?:strait of hormuz|hormuz tankers?|red sea|suez canal|shipping lanes?|oil tankers?|black sea ports?|oil exports?|lng shipments?)\b/i.test(title)){
   explain('A change in route availability can move freight costs and delivery times.','Longer voyages or higher insurance costs could raise the landed cost of imports.')
  }else if(/\b(?:sanctions?|embargo|export controls?|export restrictions?)\b/i.test(title)){
   explain('Trade restrictions can change who can buy, sell or finance the affected goods.','The impact depends on the effective date, exemptions and alternative suppliers.')
@@ -64,6 +64,8 @@ export function brief(title,...details){
  }else if(/\b(?:downgraded?|downgrades|rating cut)\b/i.test(title)&&/\b(?:ratings?|s&p|fitch|crisil|icra|moody.s)\b/i.test(title)){
   explain('A lower credit rating can raise the cost of new borrowing.','The effect depends on upcoming refinancing and loan terms.')
  }else if(editorial(title).debt){
+  if(filing&&/\ballot(?:s|ted|ment)\b/i.test(subject)&&/\b(?:ncds?|non[- ]convertible debentures?)\b/i.test(subject)&&(!summary||/informed the exchange|^allotment of/i.test(summary))&&!amount)
+   summary=issuer.replace(/\s*\(\d{6}\)$/,'')+' allotted non-convertible debentures'+(/private placement/i.test(subject)?' through a private placement':'')+'. The notice headline does not state the amount.' 
   if(!filing||subject.length<45)summary||=title
   explain('New borrowing can fund operations or replace existing debt.','Interest costs and repayment dates matter. Refinancing may leave total debt unchanged.')
  }else if(editorial(title).nav){
@@ -90,8 +92,10 @@ export function brief(title,...details){
  }else if(/\b(?:fd|fixed deposit) rates?\b/i.test(title)){
   if(!summary&&/pays up to/i.test(title))summary='The reported maximum is '+title.split(/pays up to/i).pop().trim()+' for the '+(title.match(/\d+-day/i)?.[0]||'stated')+' deposit. Eligibility may vary.'
   explain('The revised rates affect returns on new deposits.','The top rate may apply only to certain customers.')
- }else if(/\btreasury yields?\b/i.test(title)){
-  explain('Steady yields suggest little change in benchmark borrowing costs.','A rise in yields would lower existing bond prices.')
+ }else if(/\b(?:inflation|consumer price index|cpi)\b/i.test(title)&&!/\b(?:ahead of|before|await\w*)\b/i.test(title)){
+  explain('Inflation influences household purchasing power and the outlook for interest rates.','Food and fuel price swings can reverse the latest trend.')
+ }else if(/\b(?:treasury|government bond|bond) yields?\b/i.test(title)){
+  explain('Changes in yields affect borrowing costs and the value of existing bonds.','A rise in yields would lower existing bond prices.')
  }else if(/\b(?:invests?|investment|capex|capacity addition|capacity expansion)\b/i.test(text)&&/\b(?:capacity|facilit(?:y|ies)|factory|plant|mill|manufacturing)\b/i.test(text)){
   const facility=/pipe/i.test(text)?'pipe demand':/mill/i.test(text)?'mill utilisation':'demand for the additional output'
   explain(subjectName+' could grow sales if the extra output sells.','Weak '+facility+' could delay returns on '+(amount||'the investment')+'.')
@@ -143,6 +147,7 @@ export function brief(title,...details){
  }
  if(!summary&&filing&&/^press release$/i.test(subject))summary='The company issued a press release. The feed did not include its contents.'
  if(!summary)summary=moveSummary(title)
+ if(!summary&&!filing&&!/[?]/.test(title)&&/\b(?:repo rate|inflation|bond yields?|gdp|rupee|pmi|payrolls|forex reserves)\b/i.test(title)&&/\d|\b(?:unchanged|cut|cuts|raises|eases|falls|rises)\b/i.test(title))summary=title
  // A filing subject may contain the full decision even when its body is absent.
  if(!summary&&filing&&subject.length>=45&&subject.length<=340&&/\b(?:allotted|approved|issued|entered into|received|scheduled|proposed|acquired|resigned|declared|completed|awarded)\b/i.test(subject)){
   const fact=subject.replace(/\b(Ltd|Limited)has\b/gi,'$1 has').replace(/^.{1,125}? has informed (?:the )?(?:BSE|NSE|exchange) that /i,'')
@@ -194,6 +199,10 @@ export function presentEdition(data,cache={}){
  }).map(s=>{
   if(Array.isArray(s)&&directory(s[6])&&!s[5].includes('Directory only'))s=[...s.slice(0,5),s[5]+' · Directory only',...s.slice(6)]
   if(!Array.isArray(s)||!s[1]?.includes(' | tier='))return s
+  if(/^(?:Summary: Headline only|Summary: The company filed)/.test(s[3])&&/\ballotment of\b/i.test(s[2])&&/\b(?:ncds?|debentures?)\b/i.test(s[2])){
+   const [summary]=checkedBrief(s[2])
+   if(summary.includes('allotted non-convertible debentures'))s=[...s.slice(0,3),summary,...s.slice(4)]
+  }
   if(s[3].startsWith('Summary: Headline only')&&moveSummary(s[2])){
    const [summary,impact]=checkedBrief(s[2])
    s=[...s.slice(0,3),summary,s[4].includes('Large companies have more influence')?impact+(s[4].match(/ (?:Independent report|Also reported by) .+$/)?.[0]||''):s[4],...s.slice(5)]
@@ -263,7 +272,7 @@ export function checkedBrief(title,...details){
 // Shared, deterministic routing. Keep self-contained for the browser.
 export function editorial(title, tier=2, age=0){
  const split=String(title).split(/\s+[—–]\s+/)
- const filing=split.length>1&&!/\b(?:issues?|raises?|wins?|bags?|secures?|approves?|reports?|posts?|acquires?|falls?|rises?|jumps?|cuts?|hikes?)\b/i.test(split[0])
+ const filing=split.length>1&&!/\b(?:president|government|parliament|tariff\w*|bill|election|cabinet|bank of england|reserve bank|sensex|nifty|why|how)\b/i.test(split[0])&&!/\b(?:issues?|raises?|wins?|bags?|secures?|approves?|reports?|posts?|acquires?|falls?|rises?|jumps?|cuts?|hikes?)\b/i.test(split[0])
  const subject=filing?split.at(-1):String(title)
  const t=(filing?subject:String(title)).replace(/[-–—_/]/g,' ').replace(/\s+/g,' ').trim()
  const personal=(reason,extra={})=>({main:false,public:false,routine:true,personal:true,nav:false,debt:false,funding:false,urgent:false,score:0,reason,...extra})
@@ -280,13 +289,27 @@ export function editorial(title, tier=2, age=0){
  const reported=/\b(?:profit|loss|revenue|earnings|pat|ebitda) (?:rises?|jumps?|falls?|dips?|climbs?|drops?|up|down|grows?|surges?|slips?) (?:by )?\d|\b(?:q[1-4]|fy\d{2,4}) (?:numbers|performance)\b/i.test(t)||/\b(?:(?:financial|quarterly|annual|audited|unaudited|standalone|consolidated|interim|half yearly|q[1-4](?:\s*fy\s*\d{2,4})?|fy\s*\d{2,4})\s+(?:financial\s+)?(?:results?|earnings|profits?|loss(?:es)?|revenue|pat|net profit)|earnings (?:release|report|update|beat|miss)|results? (?:for|of) (?:the )?(?:quarter|half year|year|q[1-4])|(?:reports?|posts?|posted|reported|records?|clocks?|announces?)\b.{0,50}\b(?:profit|loss|pat|ebitda|earnings|revenue)|(?:net profit|quarterly profit|pat|ebitda|profit after tax|net loss)\s+(?:at|of|rises?|jumps?|grows?|climbs?|surges?|declines?|falls?|slips?|drops?|up|down))\b/i.test(t)||/^(?:results?|earnings)(?:\s|$)/i.test(subject.replace(/[-_]/g,' '))||/\b(?:q[1-4]|fy)\s*(?:fy)?\d{0,4}\b.{0,50}\b(?:results?|earnings|pat|profit|loss|revenue)\b/i.test(t)
  if(acquisition||stake||reported||/\b(?:buys?|bought|purchases?)\s+.{2,65}\s+(?:for|in a deal worth)\s+(?:₹|\$|Rs\.?|USD|INR)/i.test(t))return personal(reported?'Financial results':'Acquisition')
  if(filing&&/^(?:alteration of capital and fund raising|change in directors(?: kmp smp auditor rta)?|resignation of director(?: kmp smp)?|general updates?|regulation 30|press release|refer the attached document|other corporate announcement)(?: xbrl)?$/i.test(t))return personal('Routine corporate announcement')
+ // Provenance determines trust. Relevance still needs an identifiable event.
+ if(filing){
+  const admin=/\b(?:isd for buyback|post buyback public announcement|meeting of (?:debenture|bond|unit) holders|debenture holders meeting|quarterly disclosures? by listed entities of defaults|disclosures? by listed entities of defaults on payment|disclosure of material issue|compliance with regulation)\b/i.test(t)||/\bbuyback\b/i.test(t)&&/\bdaily (?:report|disclosure|update)\b/i.test(t)
+  const actual=/\b(?:defaulted|has defaulted|failed to pay|missed payment|outstanding default|default amount|approved (?:a |the )?buyback|buyback (?:approved|cancelled)|defaults on (?:a |its )?₹)\b/i.test(t)
+  if(admin&&!actual)return personal('Periodic disclosure or meeting')
+  if(/^(?:update )?(?:amalgamation (?:or )?merger|other restructuring|corporate insolvency resolution process|initiation of insolvency proceedings update|intimation of upgrade in credit rating)(?: xbrl)?[. ]*$/i.test(t))return personal('Filing without transaction details')
+ }
+ if(!filing){
+  const promotion=/\b(?:stock picks?|stop loss|target (?:price|returns|sl)|brokerages? (?:remain|turn)|remain bullish|should you (?:stay|invest|buy|sell)|buy[ ,]+sell or hold|multibaggers?|do you own|shark tank|rsi|vwap|technical (?:outlook|analysis|signal)|price prediction|prediction for|can bulls|what will determine|stock market tips?|trading strategies|top stocks? to|expert views?|check target|what went wrong|what.s driving|what triggered the turnaround|here.s why|inside india newsletter|where .{1,60} story is playing out)\b/i.test(t)
+  const calendar=/\b(?:stock )?markets?\b.{0,55}\b(?:holidays?|open on (?:new year|christmas|monday|tuesday|wednesday|thursday|friday|saturday|sunday)|closed on|open tomorrow|holiday calendar)\b/i.test(t)
+  const ticker=/\b(?:stock markets?|sensex|nifty|wall street|dow jones) (?:today )?live(?: updates?)?\b/i.test(t)
+  if(calendar||promotion||ticker&&!/\b(?:trading halted|trading suspended|circuit breaker|market crash)\b/i.test(t))return excluded('Tips, calendar, or live ticker')
+  if(/\b(?:sports?|soccer|football|cricket|actor|celebrity|tournament|championship|death penalty|penalty shootout|prison sentence|murder|winning lottery|scorecard|gold medal|olympics?|wins? (?:an? )?(?:award|prize)|wins? gold|fashion|dating|box office)\b/i.test(t)&&!/\b(?:sponsorship|broadcast rights|revenue|ipo|bond issue|share price|market cap)\b/i.test(t))return excluded('No financial event')
+ }
  const issue=/\b(?:issu(?:es?|ed|ance|ing)|allot(?:s|ment|ted)?|rais(?:e[sd]?|ing)|float(?:s|ed)?|launch(?:es|ed)?|approv(?:es?|ed|al)|placement|borrow(?:ing|s|ed)?|proposes?)\b/i.test(t)
  const debt=issue&&/\b(?:debentures?|ncds?|bonds?|senior notes?|secured notes?|convertible notes?|commercial paper|debt|borrowings?|term loans?|masala bonds?|ecbs?)\b/i.test(t)&&!/\b(?:redemption|interest payment|payment of interest|record date for interest)\b/i.test(t)
  const funding=debt||/\braise[sd]? (?:₹|\$)\s*\d/i.test(t)||/\b(?:fund ?raising|capital raising|rights issue|preferential issue|qualified institutional placement|qip|raises? (?:rs|usd)|ipo|drhp|rhp)\b/i.test(t)
  const urgent=/\b(?:defaults?|insolvency|bankruptcy|fraud|repo rate|profit warning|trading suspension|moratorium|auditor resign\w*|downgrad\w*)\b/i.test(t)
  const decision=/\b(?:acqui[rs]\w*|divest\w*|merger|demerger|takeover|buybacks?|stock split|bonus issue|capex|capital expenditure|capacity expansion|order win|wins? (?:a |an )?.{0,35}(?:contract|order)|penalt(?:y|ies)|restructuring|dividend (?:declared|approved)|declares? .{0,25}dividend)\b/i.test(t)
  const notice=/\b(?:clarification(?:s)? (?:on |of |regarding )?(?:the )?(?:unaudited |audited )?financial results|declaration of (?:mf |mutual fund )?nav|credit ratings?|rating reaffirm\w*|reply to clarification|clarification sought|trading window|window closure|investor (?:meet\w*|call|presentation)|analysts? (?:meet\w*|call)|conference call|earnings (?:call|concall)|concall|audio recording|transcripts?|agm|egm|annual general meeting|extraordinary general meeting|shareholders?['’]? meet\w*|board meeting|meeting of (?:the )?(?:board|shareholders)|postal ballot|scrutinizer|voting results?|newspaper|loss of share|duplicate share|compliance certificate|disclosure under regulation|declaration of nav|book closure|record date|trading approval|intimation of meeting)\b/i.test(t)
- const correction=/\b(?:upgrade[sd]?|upward revision|restatement|restated|material correction|revised (?:net )?profit|material misstatement|rating cut|rating lowered)\b/i.test(t)
+ const correction=/\b(?:rating upgrade[sd]?|upgrades? (?:the )?(?:credit )?rating|upward revision|restatement|restated|material correction|revised (?:net )?profit|material misstatement|rating cut|rating lowered)\b/i.test(t)
  const administrative=filing&&(/\b(?:l[o]dr|regulation[s]?|reg \d+|insider trading|closure of (?:the )?window|units? allotted for|intimation|enclosed|compliance|daily buyback|scrutini[sz]er)\b/i.test(t)||/^(?:updates?|general updates?|press release|[.\s]+)$/i.test(subject))
  const administrativeOnly=filing&&/^(?:[a-z ]{0,35} )?(?:trading window|window closure|closure of trading window|newspaper (?:publication|advertisement)|notice of (?:board|shareholder|annual general) meeting|investor (?:call|meet|presentation)|conference call|transcript|postal ballot|voting results|record date|book closure|esop allotment)(?:\b|$)/i.test(t)
  if(administrativeOnly&&!correction&&!urgent&&!/\b(?:approved|declared|default|penalty|new contract|issue of (?:ncd|debenture|bond))\b/i.test(t))return personal('Routine corporate announcement')
@@ -306,19 +329,29 @@ export function editorial(title, tier=2, age=0){
  const routes=/\b(?:oil|crude|refiner\w*|gas|lng|ports?|shipping|pipeline|tankers?|strait of hormuz|suez canal|red sea|grain exports?|airspace|semiconductors?)\b/i.test(t)
  const physical=/\b(?:ports?|terminals?|routes?|shipping|pipelines?|tankers?|strait|canal|sea|exports?|airspace|supply|refiner\w*|production|flows?|shipments?|infrastructure|facilit\w*)\b/i.test(t)
  const disruption=routes&&physical&&/\b(?:blockades?|blocked|blocks|shuts?|shutdown|closes?|closed|halts?|halted|disrupt\w*|attack\w*|strikes?|resumes?|reopens?|suspends?|rerout\w*)\b/i.test(t)
- const enacted=/\b(?:approv\w*|signs?|signed|impos\w*|slaps?|levies|adopt\w*|lifts?|passes|passed|reject\w*|suspend\w*|tighten\w*|restrict\w*|ban\w*|revok\w*|introduc\w*|agrees?|agreed|takes? effect|ends?|announc\w*)\b/i.test(t)
+ const enacted=/\b(?:approv\w*|signs?|signed|impos\w*|slaps?|levies|adopt\w*|lifts?|passes|passed|reject\w*|suspend\w*|tighten\w*|restrict\w*|bans?|banning|banned|revok\w*|introduc\w*|agrees?|agreed|takes? effect|ends?|announc\w*)\b/i.test(t)
  const fiscal=politics&&enacted&&/\b(?:budget|debt ceiling|tax\w*|spending|stimulus|funding bill|government shutdown|subsid\w*|pension reform|privati[sz]ation)\b/i.test(t)
- const transition=politics&&!/\b(?:vice president|company president|bank president|president of the board|president of the company|president of the bank)\b/i.test(t)&&/\b(?:presidential|parliamentary|general|national|snap) election\w*\b|\b(?:prime minister|president|ruling coalition|confidence vote|no confidence|military coup|ruling party|parliamentary majority|opposition party)\b/i.test(t)&&/\b(?:wins?|won|defeats?|loses?|lost|resigns?|resigned|ousted|collaps\w*|topples?|overthrown|takes power|falls)\b/i.test(t)
- const conflict=/\b(?:ceasefire|peace (?:deal|agreement)|embargo|export controls?|export restrictions?|trade pact|defence spending|defense spending|sanctions?|tariffs?|asset freeze)\b/i.test(t)&&enacted||/\b(?:declares? war on|declared war on|launches (?:a )?(?:full scale )?invasion of|ceasefire (?:begins|collapses|expires))\b/i.test(t)
- const speculation=/\b(?:if|could|might|may|polls? suggest|poll shows|opinion|explainer|expected to|what (?:would|if)|projected to|campaign|rumou?rs?|denies|seeks?|urges?)\b/i.test(t)
+ const transition=politics&&(!/\b(?:wins?|won|defeats?|loses?|lost)\b/i.test(t)||/\b(?:elections?|runoff|majority|confidence vote|referendum|seats?|presidency|second term|third term)\b/i.test(t))&&!/\b(?:vice president|company president|bank president|president of the board|president of the company|president of the bank)\b/i.test(t)&&/\b(?:presidential|parliamentary|general|national|snap) election\w*\b|\b(?:prime minister|president|ruling coalition|confidence vote|no confidence|military coup|ruling party|parliamentary majority|opposition party)\b/i.test(t)&&/\b(?:wins?|won|defeats?|loses?|lost|resigns?|resigned|ousted|collaps\w*|topples?|overthrown|takes power|falls)\b/i.test(t)
+ const conflict=/\b(?:ceasefire|peace (?:deal|agreement)|embargo|export controls?|export restrictions?|trade pact|defence spending|defense spending|sanctions?|tariffs?|asset freeze|money transfers)\b/i.test(t)&&enacted||/\b(?:declares? war on|declared war on|launches (?:a )?(?:full scale )?invasion of|ceasefire (?:begins|collapses|expires))\b/i.test(t)
+ const speculation=/\b(?:if|could|might|may|polls? suggest|poll shows|opinion|explainer|expected to|what (?:would|if)|projected to|campaign|rumou?rs?|claims?|weighs|considers?|threatens?|reportedly|denies|seeks?|urges?)\b/i.test(t)
  if(!filing&&!education&&!commentary&&!speculation&&!/\b(?:football|cricket|sports?|film|award show|local election)\b/i.test(t)&&(disruption||conflict||transition||fiscal)){
   const urgent=disruption||/\b(?:coup|government shutdown|blockade)\b/i.test(t)
   return {main:true,public:true,routine:false,urgent,debt,funding,global:true,score:urgent?96:85,reason:disruption?'Trade and energy disruption':fiscal?'Fiscal policy':transition?'Political transition':'Geopolitics'}
  }
+ // A confirmed supply interruption remains relevant even alongside a speculative political clause.
+ if(!filing&&/\b(?:tankers?|refineries|pipelines?|oil terminals?)\b.{0,40}\b(?:ablaze|on fire|destroyed|damaged|sunk)\b/i.test(t)&&!/\b(?:could|might|may|claim\w*|if|denies|reportedly)\b/i.test(t))
+  return {main:true,public:true,routine:false,urgent:true,debt,funding,global:true,score:96,reason:'Energy supply disruption'}
  const materialMove=/\b(?:nifty|sensex|nasdaq|dow jones|s&p 500|stocks?|shares?|equities|bond yields?|rupee|dollar|gold|silver|crude oil|brent|bitcoin|crypto|commodities)\b.{0,100}\b(?:rises?|rose|falls?|fell|jumps?|surges?|drops?|slides?|slips?|gains?|rall(?:y|ies)|sinks?|climbs?|weakens?|strengthens?|hits?|trade[sd]?|ends?|closes?|opens?|down|up|record|selloff|higher|lower|steady)\b/i.test(t)||/\b(?:market rally|stock market crash|equity selloff|bond selloff|market correction|currency intervention)\b/i.test(t)
  const tradeCommentary=/\b(?:tariffs?|sanctions?|embargo|trade war)\b/i.test(t)&&/\b(?:experts?|analysts?|failure|opinion|commentary|could|might|would|explainer|predictions?|debate|critici[sz]\w*|threatens?|weighs|considers?)\b/i.test(t)
  if(!filing&&tradeCommentary&&!materialMove&&!disruption&&!/\b(?:exports?|imports?|revenue|prices?|trade deficit)\b.{0,50}\d/i.test(t))return {...excluded('Trade commentary without a fresh development'),worldNoise:true}
  if(politics&&speculation&&!materialMove&&!fiscal&&!disruption)return excluded('Political speculation')
+ // An isolated price jump is useful for movers but does not explain a financial event.
+ const benchmark=/\b(?:nifty|sensex|nasdaq|dow jones|s&p 500|ftse|hang seng|nikkei|world shares|global stocks|wall street|bond yields?|treasur(?:y|ies)|rupee|dollar|yen|euro|gold|silver|copper|natural gas|oil|brent|bitcoin|currency)\b/i.test(t)
+ const macroMove=benchmark&&!/\b(?:shares? (?:his|her|their|how|photos?|pictures?|video|story)|gold medal|gold award)\b/i.test(t)&&/\b(?:rose|fell|falls?|gains?|rall(?:y|ies)|drops?|dip[s]?|slips?|closes?|ends?|hits?|slides?|soars?|crashes|plunges?|strengthens?|weakens?|rises?|climbs?|jumps?|sinks?|up|down|higher|lower|surges?|tumbles?|selloff)\b/i.test(t)
+ const catalyst=/\b(?:supply deal|contract|wins? (?:a |an )?.{0,45}orders?|plant|default|funding|capex|financing|approval|tariffs?|sanctions?|production|regulator|resigns?|invests?|expansion|penalty|bankruptcy|buyback|merger|launches?|rate (?:hike|cut)|output cut)\b/i.test(t)
+ const singleStock=/\b(?:stock|stocks|shares?|share price)\b/i.test(t)&&!/\b(?:world shares|global stocks|stock market|us stocks|indian stocks|asian stocks|european stocks)\b/i.test(t)
+ if(!filing&&singleStock&&materialMove&&!catalyst&&!/^(?:stocks|shares) (?:fall|rise|gain|rally|drop|jump|sink|slide|slip|surge)\b/i.test(t)&&!/\b(?:crash\w*|plung\w*|tumble\w*|market cap wiped out)\b/i.test(t))
+  return {main:false,public:true,routine:false,urgent:false,score:45,reason:'Price movement'}
  const macro=/\b(?:inflation|gdp|industrial output|retail sales|unemployment|payrolls|trade deficit|foreign exchange reserves|fiscal deficit|consumer price index|wholesale price index|monetary policy|repo rate|interest rates?|policy rates?|economic growth|housing sales|exports?|imports?)\b.{0,90}\b(?:rises?|rose|falls?|fell|grew|grow|shrinks?|slows?|accelerates?|cuts?|hikes?|holds?|retains?|forecast|revis\w*|report\w*|data|release[sd]?|at|to|hit|record|(?:per cent|percent))\b/i.test(t)||/\b(?:rate cut|rate hike|cuts? rates?|hikes? rates?|fomc statement|monetary policy committee|union budget|fiscal package|trade (?:deal|agreement)|tax (?:cut|hike|reform)|tariffs?|export (?:ban|curbs?)|import dut(?:y|ies)|sanctions?)\b/i.test(t)
  const regulatory=/\b(?:rbi|sebi|sec|fed|federal reserve|ecb|central bank|government|regulator|bank of japan|bank of england)\b.{0,100}\b(?:issues?|approv\w*|bans?|imposes?|tightens?|eases?|raises?|cuts?|directs?|proposes?|releases?|orders?|amends?|rules?|framework|directions?|regulations?|circulars?|policy|levies|penal\w*|settles?|fines?)\b/i.test(t)&&/\b(?:bank\w*|financial|securit\w*|invest\w*|credit|funds?|capital|lending|loans?|rate\w*|trade|debt|markets?|exchange|gold|bullion|deposit\w*|tax|tariff\w*|monetary|inflation|broker\w*|payment\w*|liquidity|insurance)\b/i.test(t)
  const operations=/\b(?:wins?|won|secures?|secured|bags?|bagged|awarded|signs?|signed)\b.{0,75}\b(?:contracts?|orders?|projects?|deal)\b|\b(?:capex|capital expenditure|capacity expansion|expansion plan|production cuts?|cuts? (?:oil|gas|steel) production|commercial production|plant shutdown|factory shutdown|starts? production|begin\w* production|layoffs?|job cuts?|stake sale|divestment|demerger|merger|restructuring|buyback|stock split|bonus issue|dividend declared|declares? .{0,25}dividend)\b/i.test(t)
@@ -328,15 +361,22 @@ export function editorial(title, tier=2, age=0){
  const financialContext=/\b(?:stock prices?|share prices?|market cap|bond yields?|equities|credit ratings?|financial results|earnings|ebitda|capital markets?|debt financing|investment|invests?|funding|revenue|profits?|banking|banks?|loans?|credit|deposits?|insurance|securities|exchange filing|foreign investment|capital inflows?|capital outflows?|institutional inflows?|fpi flows?|fii flows?|institutional capital|mortgages?|supply chain|shipping costs|freight rates|oil production|tariffs?|exports?|imports?|gas prices|food prices|electricity prices)\b/i.test(t)
  const actualBusiness=/\b(?:broadcast rights|sponsorship)\b.{0,45}\b(?:lift|boost|grow|raise|increase|revenue|deal|sale)\w*\b/i.test(t)||financialContext&&/\b(?:raises?|cuts?|reduces?|grows?|plans?|announces?|signs?|launches?|starts?|changes?|expands?|warns?|faces?|bans?|sells?|closes?|reports?|increases?|declines?|falls?|rises?|invests?|recovery|recovers?|boosts?|approv\w*|release[sd]?|rules?|tax|rate|prices?|inflows?|outflows?|yields?)\b/i.test(t)
  const nonFinancial=/\b(?:football|cricket|olympic|wfi|aiff|bollywood|wedding|temple|celebrity|film|actor|actress|election campaign|poll campaign|assembly polls|arrested|arrest|liquor smuggling|railway passenger|road accident|bus crash|weather forecast|horoscope|recipe|entertainment|travel tips)\b/i.test(t)
- const strong=materialMove||macro||regulatory||operations||financialRisk||corporateFinance||investment||/\b(?:refinery|oil producer|opec)\b.{0,35}\b(?:cuts?|reduces?|raises?|increases?)\b.{0,20}\b(?:oil )?(?:production|output)\b/i.test(t)
+ const priced=/(?:₹|\$|€|£|\b(?:rs|usd|inr)\.?\s*)\s*[\d,.]+/i.test(t)
+ const contextualRisk=financialRisk&&(filing||financialContext||priced||/\b(?:insolvency|bankruptcy|default(?:s|ed)? on|bank run|trading suspension|liquidity stress|profit warning|auditor resign\w*|rating|financial penalty|settlement order|bank|rbi|sebi|lender|listed firm)\b/i.test(t))
+ const actionableCapital=corporateFinance&&(debt||priced||/\b(?:files?|filed|opens?|closes?|sets?|approv\w*|launch\w*|raises?|lists?|listing|debuts?|price band|subscribed|drhp|rhp|postpones?|withdraws?|delays?|hits pause|rights issue|qip|preferential issue)\b/i.test(t))
+ const concreteOperation=operations&&(filing||priced||/\b(?:wins?|won|signs?|signed|secures?|bags?|announces?|buys?|launches?|approv\w*|opens?|closes?|starts?|cuts?|plans?|invests?|expands?|begins?|declares?|halts?|shuts?|merg\w*|restructur\w*|production|factory shutdown|job cuts?|layoffs?|stake sale|stock split|bonus issue|dividend declared)\b/i.test(t))
+ const policyData=!filing&&/\b(?:gdp|inflation|cpi|ppi|pmi|iip|wpi|payrolls|jobless claims|unemployment|industrial production|fiscal deficit|current account deficit|trade (?:surplus|deficit)|repo rate|bond yields?|interest rates?|forex reserves|factory output|fpi|fii|foreign investors?)\b/i.test(t)&&/\b(?:eases?|accelerates?|buy|sell|pulls?|rise[sn]?|rises?|fell|fall[sn]?|dips?|grows?|growth|slows?|contracts?|shrinks?|declines?|surges?|widens?|narrows?|adds?|cuts?|hikes?|unchanged|holds?|keeps?|maintains?|bps|basis points|inflows?|outflows?|net buyers?|net sellers?)\b|\d(?:\.\d+)?%/i.test(t)
+ if(!filing&&!macroMove&&!policyData&&!enacted&&/\b(?:weighing|considers?|considering|mulls?|threatens?|calls for|urges?|weighs)\b/i.test(t)&&/\b(?:tariffs?|sanctions?|export curbs?|export controls?|trade deal|monetary policy|tax reform)\b/i.test(t))return excluded('Unconfirmed policy proposal')
+ const strong=policyData||macroMove||materialMove&&(!singleStock||catalyst)||macro||regulatory||concreteOperation||contextualRisk||actionableCapital||investment||/\b(?:refinery|oil producer|opec)\b.{0,35}\b(?:cuts?|reduces?|raises?|increases?)\b.{0,20}\b(?:oil )?(?:production|output)\b/i.test(t)
  if(nonFinancial&&!strong&&!/\b(?:broadcast rights|sponsorship|revenue|earnings|market cap|share price|financial loss)\b/i.test(t))return excluded('Non-financial news')
  if(education&&!materialMove&&!regulatory&&!financialRisk)return excluded('Advice, preview or evergreen content')
  // Generic exchange wrappers are personal announcements, not a headline about a material development.
  if(filing&&!strong&&!actualBusiness&&!correction)return personal('Other corporate announcement')
  if(!strong&&!actualBusiness&&!correction)return excluded('No specific financial development')
+ if(!filing&&!macroMove&&!policyData&&/\b(?:predictions?|rumou?rs?|opinion|newsletter|weighs|weighing|may consider|what to expect|preview|explainer|explained|could|might)\b/i.test(t)&&!regulatory&&!contextualRisk)return excluded('Analysis without a confirmed event')
  const high=(strong||correction)&&!/\b(?:beyond tariff cuts|what the deal unlocks|what it means for|explainer)\b/i.test(t)
- const score=Math.min(100,(high?70:48)+(urgent||financialRisk?12:0)+(Number(tier)===1?8:Number(tier)===2?6:3)+(/\d|₹|\$|%/.test(t)?6:0)+(age<=7200000?8:age<=86400000?4:0))
- return {main:high,public:true,routine:false,debt,funding,urgent:financialRisk||urgent,score,reason:financialRisk?'Financial risk':debt?'Debt financing':corporateFinance?'Capital raising':regulatory||macro?'Economy & policy':materialMove?'Market movement':operations||investment?'Corporate development':'Financial news'}
+ const score=Math.min(100,(high?70:48)+(contextualRisk?12:macroMove||regulatory||macro?10:debt&&priced?6:filing&&!priced?-8:0)+(Number(tier)===1?8:Number(tier)===2?6:3)+(/\d|₹|\$|%/.test(t)?6:0)+(age<=7200000?8:age<=86400000?4:0))
+ return {main:high,public:true,routine:false,debt,funding,urgent:contextualRisk&&urgent||/\b(?:emergency rate|repo rate)\b/i.test(t),score,reason:contextualRisk?'Financial risk':debt?'Debt financing':corporateFinance?'Capital raising':policyData||regulatory||macro?'Economy & policy':macroMove||materialMove?'Market movement':operations||investment?'Corporate development':'Financial news'}
 }
 
 export function moveSummary(t){
