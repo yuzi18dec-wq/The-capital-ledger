@@ -82,8 +82,8 @@ test('V11 routing for debt, notices and substantive decisions',()=>{
  for(const t of ['Acme issues NCDs','ABC board meeting approves issue of ₹50 crore secured debentures','Acme raises $10 million','XYZ defaults on dues','Acme announces a merger']){
   assert.ok(editorial(t).main,t)
  }
- for(const t of ['Acme — Trading Window-XBRL','Acme AGM notice','Acme shareholders meeting','Acme conference call on earnings','Reply to clarification - Financial results']){
-  assert.ok(editorial(t).routine,t);assert.equal(editorial(t).main,false)
+ for(const t of ['Acme — Intimation pursuant to Regulation 57 of SEBI (LODR)','Acme — Report on daily buyback of shares','Acme — Trading Window-XBRL','Acme AGM notice','Acme shareholders meeting','Acme conference call on earnings','Reply to clarification - Financial results']){
+  assert.ok(editorial(t).removed,t);assert.equal(editorial(t).main,false)
  }
  assert.ok(financial({title:'Acme issues NCDs',tier:2}))
  assert.equal(editorial('How to invest in bonds').main,false)
@@ -103,9 +103,9 @@ test('BSE reads past 1.5MB, distinguishes partial and broken feeds',async()=>{
  const scan={}
  const chosen=await bse11(new Response('<rss>'+burst+late+'</rss>'),t,scan)
  assert.equal(scan.rawItems,221)
- assert.equal(chosen.length,200)
+ assert.equal(chosen.length,1);assert.equal(scan.removedNotices,220)
  assert.match(chosen[0].title,/debentures/)
- assert.equal(scan.deferredByFeed,21)
+ assert.equal(scan.deferredByFeed,0)
  await assert.rejects(bse11(new Response('<rss>'+now),t,{}),/Invalid RSS/)
 })
 test('V11 live headline regressions and unchanged source records',()=>{
@@ -121,7 +121,7 @@ test('V11 live headline regressions and unchanged source records',()=>{
 })
 test('11.1 routine versus material examples',()=>{
  for(const t of ['Vineet Laboratories Limited — Clarification - Financial Results','Bandhan S&P BSE SENSEX ETF (540154) — Declaration of MF NAV as on 18th December 2026','Idbi Capital Markets & Securities Limited — Credit rating']){
-  assert.equal(editorial(t).routine,true);assert.equal(editorial(t).main,false)
+  assert.equal(editorial(t).removed,true);assert.equal(editorial(t).main,false)
  }
  assert.ok(editorial('ABC credit rating downgraded').main)
  const [summary,impact]=checkedBrief('Why small-cap renewable energy stock snapped 7-day losing streak, jumps 9% despite Sensex, Nifty fall? Target, returns')
@@ -130,7 +130,7 @@ test('11.1 routine versus material examples',()=>{
 })
 
 test('V11.4 personal filings override ranking and funding signals',()=>{
- for(const t of ['Elgi Rubber Company Limited — Acquisition','Somany Ceramics Limited — Acquisition (including agreement to acquire)-XBRL','Max Estates — Update-Acquisition','BF Utilities Ltd (532430) — Results_Unaudited Consolidated financial Results_for quarter ended 30/06/2026','Acme Q3 FY27 results: profit rises 20%','Acme acquires Beta for ₹100 crore','Acme posts net profit of Rs 100 crore','Acme issues bonds to acquire Beta','Acme — Intimation pursuant to Regulation 57 of SEBI (LODR)','Acme — Report on daily buyback of shares']){
+ for(const t of ['Elgi Rubber Company Limited — Acquisition','Somany Ceramics Limited — Acquisition (including agreement to acquire)-XBRL','Max Estates — Update-Acquisition','BF Utilities Ltd (532430) — Results_Unaudited Consolidated financial Results_for quarter ended 30/06/2026','Acme Q3 FY27 results: profit rises 20%','Acme acquires Beta for ₹100 crore','Acme posts net profit of Rs 100 crore','Acme issues bonds to acquire Beta']){
   for(const tier of [1,2,3]){
    const r=editorial(t,tier)
    assert.ok(!r.main&&r.routine,t)
