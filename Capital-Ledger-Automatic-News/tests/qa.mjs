@@ -25,7 +25,7 @@ test('Page dates, modification separation and conflict',()=>{
 })
 test('87 trusted backlog entries, freshest first, duplicate suppression, no story pages',async()=>{
  const {get,put,env,count}=setup()
- const rows=Array.from({length:87},(_,i)=>({title:'Example securities notice '+i,url:mint+i,feed:true,label:'Mint',time:base-87000+i*1000,queuedAt:base-1000}))
+ const rows=Array.from({length:87},(_,i)=>({title:'Example financial results Q3 issuer '+i,url:mint+i,feed:true,label:'Mint',time:base-87000+i*1000,queuedAt:base-1000}))
  await put('auto-v5-pending.json',rows)
  await put('saved-stories/example.json',[1])
  for(let i=0;i<3;i++){
@@ -42,7 +42,7 @@ test('87 trusted backlog entries, freshest first, duplicate suppression, no stor
 })
 test('NSE PDF and XBRL publish immediately, current-hour cutoff, past boundary and future dates',async()=>{
  const {get,env,responses}=setup()
- responses.set(feeds[0][1],()=>new Response(rss(item('Reportedly plans to acquire',nse+'a.pdf',iso(base-1))+item('Exchange item',nse+'b.xml',iso(base-7200000))+item('Expired',nse+'c',iso(base-7200001))+item('Future',nse+'d',iso(base+1)))))
+ responses.set(feeds[0][1],()=>new Response(rss(item('Reportedly plans to acquire',nse+'a.pdf',iso(base-1))+item('Acme issues ₹250 crore in NCDs',nse+'b.xml',iso(base-7200000))+item('Expired',nse+'c',iso(base-7200001))+item('Future',nse+'d',iso(base+1)))))
  const s=await runAuto(env,null,base)
  assert.equal(s.newStories,2);assert.equal(s.pageRequests,0);assert.equal(s.rejections['Outside rolling window'],1);assert.equal(s.rejections['Future timestamp'],1)
  assert.equal((await get('edition.json')).stories.length,2)
@@ -120,7 +120,7 @@ test('Official BSE release and NSE empty-link item retain provenance',async()=>{
  const {env,put,responses,get}=setup()
  await put('v10-state.json',{pending:[],cursor:feeds.findIndex(([k])=>k==='BSE announcements')})
  const pdf='https://www.bseindia.com/xml-data/corpfiling/AttachLive/ab8292cc-a3ff-4df6-ab32-2931f454956d.pdf'
- responses.set('https://www.bseindia.com/data/xml/announcements.xml',()=>new Response(rss(item('Exchange notice',pdf,'20-Dec-2026 17:45:42'))))
+ responses.set('https://www.bseindia.com/data/xml/announcements.xml',()=>new Response(rss(item('Acme issues secured debentures',pdf,'20-Dec-2026 17:45:42'))))
  const batch=await runAuto(env,null,base)
  assert.equal(batch.accepted[0].tier,1);assert.equal(batch.pageRequests,0)
  assert.equal(iso(batch.accepted[0].time),'2026-12-20T12:15:42.000Z')
@@ -128,12 +128,12 @@ test('Official BSE release and NSE empty-link item retain provenance',async()=>{
 })
 test('Repeated feed suppressed, changed headline retained, modified-only timestamp never substituted',async()=>{
  const {env,responses,put,get}=setup()
- let title='Acme initial notice'
+ let title='Acme issues ₹500 crore in NCDs'
  responses.set(feeds[0][1],()=>new Response(rss(item(title,nse+'a.pdf'))))
  for(let i=0;i<3;i++){
   const state=await get('v10-state.json')||{pending:[]}
   await put('v10-state.json',{...state,cursor:0})
-  if(i===2)title='Acme revised notice'
+  if(i===2)title='Acme issues ₹700 crore in NCDs'
   const s=await runAuto(env,null,base+300000*i)
   assert.equal(s.newStories,i===1?0:1)
  }
@@ -221,7 +221,7 @@ test('Trusted HTML overflow retains original evidence after the 40-item cap',asy
 })
 test('All configured sources rotate in one hour on 12 scheduled ticks, without discovery blocking publication',async()=>{
  const {env,responses}=setup()
- responses.set(feeds[0][1],()=>new Response(rss(item('Immediate filing',nse+'a.pdf'))))
+ responses.set(feeds[0][1],()=>new Response(rss(item('Acme wins ₹200 crore contract',nse+'a.pdf'))))
  let s
  for(let i=0;i<12;i++){
   s=await runAuto(env,null,base+300000*i)
@@ -302,9 +302,9 @@ test('V11.5 keeps public news visible during a flood of watchlist notices',()=>{
  const publicNews=Array.from({length:75},(_,i)=>row(100+i,'Issuer '+i+' issues ₹500 crore in debentures'))
  const archive=[...bulk,...publicNews]
  const front=balanceEdition(bulk,archive,{})
- assert.equal(front.length,100)
+ assert.equal(front.length,60)
  assert.equal(front.filter(x=>x[2].includes('debentures')).length,60)
- assert.equal(new Set(front.map(x=>x[6])).size,100)
+ assert.equal(new Set(front.map(x=>x[6])).size,60)
  assert.equal(archive.length,175)
 })
 test('V11.5 publishes market news before a newer routine backlog without losing filings',async()=>{
@@ -390,4 +390,34 @@ test('World feeds fail independently and policy updates reach the edition only o
  assert.ok(r.errors.includes('France 24 HTTP 403'))
  assert.equal((await get('edition.json')).stories.length,2)
  assert.equal((await get('notifications-v1.json')).length,2)
+})
+
+test('Old notices disappear from reader, saved and alerts without deleting records',async()=>{
+ const {env,sql,put,get}=setup(),token='o.'+'b'.repeat(64)
+ sql.prepare('INSERT INTO ledger_sessions VALUES (?,?,?,?)').run(await hash('ledger-session-v1:'+token+':'+env.OWNER_PASSWORD),OWNER,0,base/1000+60)
+ const req=async path=>{
+  const res=await worker.fetch(new Request('https://example.test/api/'+path,{headers:{cookie:'__Host-ledger_session='+token}}),env,{})
+  assert.equal(res.status,200,path)
+  return res.json()
+ }
+ const titles=['Acme — Trading Window','Acme — Declaration of MF NAV','Acme — Shareholders Meeting','Acme — Compliance Certificate','Acme — General Updates','Acme issues ₹500 crore in debentures']
+ const stories=titles.map((t,i)=>['Companies','Report | event=e'+i+' | published='+base+(i?' | tier=1':''),t,'Summary: news','Market impact: test','source',mint+i])
+ const id=await hash(OWNER)
+ await put('watchlists/'+id+'.json',{watch:['Acme'],mode:'all'})
+ await put('saved-stories/'+id+'.json',stories)
+ await put('notifications-v1.json',titles.map((title,i)=>({title,id:String(i).repeat(64),at:iso(base),event:'e'+i,company:'Acme'})))
+ for(const k of ['edition','event-archive'])await put(k+'.json',{stories})
+ for(const path of ['edition','archive','saved'])assert.deepEqual((await req(path)).stories.map(s=>s[2]),titles.slice(-1),path)
+ assert.deepEqual((await req('notifications')).items.map(n=>n.title),titles.slice(-1))
+ assert.deepEqual((await get('event-archive.json')).stories,stories)
+ assert.deepEqual(await get('saved-stories/'+id+'.json'),stories)
+})
+test('Discard old pending paperwork before doing page work, retain financing',async()=>{
+ const {env,put,get}=setup()
+ const titles=['Acme — Compliance Certificate','Acme — AGM Notice','Acme — Board Meeting to consider NCD issue','Acme issues ₹500 crore in debentures']
+ await put('auto-v5-pending.json',titles.map((title,i)=>({title,url:mint+i,feed:true,label:'Mint',time:base-1000,queuedAt:base-1000})))
+ const batch=await runAuto(env,null,base)
+ assert.equal(batch.rejections['Removed corporate notices'],3)
+ assert.equal(batch.pageRequests,0)
+ assert.deepEqual((await get('edition.json')).stories.map(s=>s[2]),titles.slice(-1))
 })
