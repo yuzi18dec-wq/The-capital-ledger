@@ -81,6 +81,8 @@ test('World wire noise stays out of reader, placement and alerts without deletin
 
 test('Finance desk rejects predictions, ticker churn and nonfinancial keyword collisions at any trust level',()=>{
  const noise=[
+   'Stock market open or closed tomorrow on 1st day of New Year 2027? Sensex, Nifty trading on or off?',
+   'NSE, BSE closed or open today? Check the list',
   'Nifty 50 prediction for tomorrow: Can bulls reclaim 25,500?',
   'Stock Market Live Updates: Sensex surges over 600 pts, Nifty above 25,250',
   'Is US stock market open on New Year’s Eve? Holiday details',
