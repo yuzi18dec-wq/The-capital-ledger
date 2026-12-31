@@ -26,11 +26,12 @@ test('Production-shaped NSE/BSE disclosures collapse, keeping substantive revisi
 })
 test('Materiality is independent of source credibility; routine and unwanted topics never surface on the main dashboard',()=>{
  const main=['Grasim Industries plans to raise up to ₹1,380 crore from ADB via NCD issue','PG Electroplast Limited — Commercial production starts at new factory','K&R Rail Engineering Ltd (514360) — Auditor ResignatioN Disclsoure','UltraTech Cement gets ₹42 crore GST relief, but faces ₹3.33 crore interest and penalty','RBI issues new liquidity rules for banks','Acme wins ₹250 crore contract from Indian Railways','Nifty falls 2% amid rising bond yields','Acme Ltd — Issue of secured debentures','SoftBank hits pause on SB Energy IPO']
- const routine=['Bandhan S&P BSE SENSEX ETF (540154) — Declaration of MF NAV as on 18th December 2026','Vineet Laboratories Limited — Clarification - Financial Results','Idbi Capital Markets & Securities Limited — Credit rating','Acme Ltd — Board meeting to consider issue of bonds','Acme Ltd — General Updates','Acme Ltd — Alteration Of Capital and Fund Raising-XBRL','Acme Ltd — Refer the attached document','Acme announces acquisitions','Acme Q3 results profit rises 20%','Acme Ltd — Postal ballot voting results']
+ const routine=['Bandhan S&P BSE SENSEX ETF (540154) — Declaration of MF NAV as on 18th December 2026','Vineet Laboratories Limited — Clarification - Financial Results','Idbi Capital Markets & Securities Limited — Credit rating','Acme Ltd — Board meeting to consider issue of bonds','Acme Ltd — General Updates','Acme Ltd — Alteration Of Capital and Fund Raising-XBRL','Acme Ltd — Refer the attached document','Acme Ltd — Postal ballot voting results']
  const excluded=['Stock to buy under ₹100: Up 65% in 6 months! Highway Infra share retraces 14% from 52-week high; opportunity to buy?','This 21-year-old targets Rs 50 lakh in 10 years through mutual fund SIPs gold, silver ETFs and stocks. Is the portfolio on track?','Worst Nifty losers of 2026: Infosys, HDFC Bank, 8 others that dragged the benchmark lower. See full list','Banks report cyberattack incidents: What you can do','Man arrested for carrying liquor on train','Politician visits temple','Cricket team wins final','How to invest in bonds']
  for(const tier of [1,2,3]){
   for(const t of main)assert.ok(editorial(t,tier).main&&financial({title:t,tier}),t)
-  for(const t of routine)assert.ok(editorial(t,tier).routine&&!editorial(t,tier).public,t)
+  for(const t of ['Acme announces acquisitions','Acme Q3 results profit rises 20%'])assert.ok(editorial(t,tier).routine,t)
+  for(const t of routine)assert.ok(editorial(t,tier).removed&&!editorial(t,tier).routine&&!editorial(t,tier).public,t)
   for(const t of excluded)assert.ok(editorial(t,tier).excluded&&!financial({title:t,tier}),t)
  }
 })
@@ -104,13 +105,13 @@ test('Finance desk rejects predictions, ticker churn and nonfinancial keyword co
   for(const t of finance)assert.ok(editorial(t,tier).main&&reader(t,tier).main,t)
  }
 })
-test('Routine paperwork never overrides the watchlist and pure price moves remain secondary',()=>{
+test('Routine paperwork is removed and pure price moves remain secondary',()=>{
  for(const t of ['PG Electroplast Limited — Commencement of commercial production/operations','Monedo Financial Services Ltd (978469) — We hereby submit Intimation of Borrowing Committee Meeting.', 'Bluechip Tex Industries Ltd — Submission of Post-Buyback Public Advertisement under Regulation 30 of SEBI (Listing Obligations and Disclosure Requirements) Regulation, 2015', 'DCW Ltd (500117) — In relation to the captioned buyback the company submits the daily report pursuant to Regulation 18',
  'Acme — Post Buyback Public Announcement','ABC — ISD for Buyback-Tender Offer','Wipro Limited — Amalgamation OR Merger-XBRL',
  'Acme — Quarterly disclosures by listed entities of defaults on payment of interest',
  'Example Ltd — Debenture Trustee for NCDs issued on private placement basis has scheduled meeting of Debenture holders']){
   const r=editorial(t,1)
-  assert.ok(r.routine&&!r.public&&!r.urgent,t)
+  assert.ok(r.removed&&!r.routine&&!r.public&&!r.urgent,t)
  }
  const price=editorial('Universal Cables shares jump 11% on volume surge')
  assert.ok(price.public&&!price.main)
@@ -134,4 +135,12 @@ test('Group expanded tariff headlines in the reader, preserving reversals and ra
  assert.equal(add(2,'US to impose 15% tariff on imports of refined copper from January 1, 2027'),false)
  assert.ok(add(3,'US to impose 20% tariff on copper imports'))
  assert.ok(add(4,'US to lift 15% tariff on copper imports'))
+})
+
+test('Removed notices cannot bypass the filter via official exchange feeds',()=>{
+ for(const title of ['Acme — Board meeting to consider financial results','Acme — Notice of AGM for approval of acquisition','Acme — Annual secretarial compliance report','Acme — Earnings call transcript for Q2 results','ABC ETF — Daily net asset value per unit','ABC ETF — Disclosure of MF NAV','Acme — Trading Window-XBRL','Acme — Analyst/Investor Meet Para A-XBRL']){
+  const route=editorial(title,1)
+  assert.ok(route.removed&&route.excluded&&!route.main&&!route.routine,title)
+  assert.equal(financial({title,label:'NSE announcements',url:'https://nsearchives.nseindia.in/corporate/a.pdf',tier:1}),false,title)
+ }
 })
