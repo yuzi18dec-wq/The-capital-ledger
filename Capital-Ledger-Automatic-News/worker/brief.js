@@ -291,6 +291,11 @@ export function editorial(title, tier=2, age=0){
  if(filing&&/^(?:alteration of capital and fund raising|change in directors(?: kmp smp auditor rta)?|resignation of director(?: kmp smp)?|general updates?|regulation 30|press release|refer the attached document|other corporate announcement)(?: xbrl)?$/i.test(t))return personal('Routine corporate announcement')
  // Provenance determines trust. Relevance still needs an identifiable event.
  if(filing){
+  // Exchange topic labels alone cannot distinguish a new factory from a branch opening.
+  if(/^commencement of commercial production(?: operations)?(?: xbrl)?[. ]*$/i.test(t))return personal('Generic operations notice')
+  const paperwork=/\b(?:committee meeting|meeting (?:of (?:the )?)?[\w ]{0,30}committee|intimation of meeting|public advert\w*|advertisement|post buy ?back|notice (?:for|of)|newspaper|publication of|minutes of|corrigendum to notice|annual compliance|compliance report|certificate (?:under|pursuant)|notice to (?:bond|debenture)|closure of trading window)\b/i.test(t)
+  const executed=/\b(?:allotted|approved|issued|completed|signed|executed|declared|raised|sanctioned|cancelled|defaulted|failed to pay|received (?:an? )?order|commenced production)\b/i.test(t)&&!/\b(?:to consider|will consider|proposed|scheduled|already issued|previously issued)\b/i.test(t)
+  if(paperwork&&!executed)return personal('Corporate paperwork')
   const admin=/\b(?:isd for buyback|post buyback public announcement|meeting of (?:debenture|bond|unit) holders|debenture holders meeting|quarterly disclosures? by listed entities of defaults|disclosures? by listed entities of defaults on payment|disclosure of material issue|compliance with regulation)\b/i.test(t)||/\bbuyback\b/i.test(t)&&/\bdaily (?:report|disclosure|update)\b/i.test(t)
   const actual=/\b(?:defaulted|has defaulted|failed to pay|missed payment|outstanding default|default amount|approved (?:a |the )?buyback|buyback (?:approved|cancelled)|defaults on (?:a |its )?₹)\b/i.test(t)
   if(admin&&!actual)return personal('Periodic disclosure or meeting')
@@ -367,6 +372,10 @@ export function editorial(title, tier=2, age=0){
  const concreteOperation=operations&&(filing||priced||/\b(?:wins?|won|signs?|signed|secures?|bags?|announces?|buys?|launches?|approv\w*|opens?|closes?|starts?|cuts?|plans?|invests?|expands?|begins?|declares?|halts?|shuts?|merg\w*|restructur\w*|production|factory shutdown|job cuts?|layoffs?|stake sale|stock split|bonus issue|dividend declared)\b/i.test(t))
  const policyData=!filing&&/\b(?:gdp|inflation|cpi|ppi|pmi|iip|wpi|payrolls|jobless claims|unemployment|industrial production|fiscal deficit|current account deficit|trade (?:surplus|deficit)|repo rate|bond yields?|interest rates?|forex reserves|factory output|fpi|fii|foreign investors?)\b/i.test(t)&&/\b(?:eases?|accelerates?|buy|sell|pulls?|rise[sn]?|rises?|fell|fall[sn]?|dips?|grows?|growth|slows?|contracts?|shrinks?|declines?|surges?|widens?|narrows?|adds?|cuts?|hikes?|unchanged|holds?|keeps?|maintains?|bps|basis points|inflows?|outflows?|net buyers?|net sellers?)\b|\d(?:\.\d+)?%/i.test(t)
  if(!filing&&!macroMove&&!policyData&&!enacted&&/\b(?:weighing|considers?|considering|mulls?|threatens?|calls for|urges?|weighs)\b/i.test(t)&&/\b(?:tariffs?|sanctions?|export curbs?|export controls?|trade deal|monetary policy|tax reform)\b/i.test(t))return excluded('Unconfirmed policy proposal')
+ // Boilerplate often repeats "SEBI", "funds" or "securities". That does
+ // not make a private issuer a regulator or its letter a new regulation.
+ if(filing&&!contextualRisk&&!correction&&!debt&&!concreteOperation&&!actionableCapital&&!/\b(?:approved|awarded|entered into|signed|order win|commissioned|commenced|capacity expansion|commercial production)\b/i.test(t))
+  return personal('Issuer update without a material decision')
  const strong=policyData||macroMove||materialMove&&(!singleStock||catalyst)||macro||regulatory||concreteOperation||contextualRisk||actionableCapital||investment||/\b(?:refinery|oil producer|opec)\b.{0,35}\b(?:cuts?|reduces?|raises?|increases?)\b.{0,20}\b(?:oil )?(?:production|output)\b/i.test(t)
  if(nonFinancial&&!strong&&!/\b(?:broadcast rights|sponsorship|revenue|earnings|market cap|share price|financial loss)\b/i.test(t))return excluded('Non-financial news')
  if(education&&!materialMove&&!regulatory&&!financialRisk)return excluded('Advice, preview or evergreen content')
