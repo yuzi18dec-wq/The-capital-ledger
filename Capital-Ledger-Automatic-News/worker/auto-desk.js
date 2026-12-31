@@ -370,6 +370,7 @@ export async function bse11(response,now,stats,cache={}){
      if(seen.has(id)){stats.repeated=(stats.repeated||0)+1;continue}
      seen.add(id)
      const route=editorial(a.title,1,now-a.time)
+     if(route.removed){stats.removedNotices=(stats.removedNotices||0)+1;continue}
      if(Number.isFinite(a.time)&&a.time<now-WINDOW&&!route.main){
       stats.outsideWindow=(stats.outsideWindow||0)+1;continue
      }
@@ -493,7 +494,7 @@ async function cycle(env,ctx,now,expires){
  const health=state?.health||{}
  const cache=Object.fromEntries(Object.entries(state?.cache||{}).filter(([,v])=>v.until>now))
  const budget={remaining:12}
- const status={at:iso(now),hour,mode:'V11.8 finance desk',phase:'continuous',window:{start:iso(now-WINDOW),end:iso(now)},
+ const status={at:iso(now),hour,mode:'V11.8.1 finance desk',phase:'continuous',window:{start:iso(now-WINDOW),end:iso(now)},
   sources:[],errors:[],rejections:{},queueInput:pending.length,merged:0,cached:0,attempts:0,pageRequests:0,
   newStories:0,accepted:[],market:prev?.market||{},tavily:prev?.tavily||null}
  // Scan four sources per tick within the same 12-request budget. The cursor advances only with a successful commit.
@@ -525,6 +526,7 @@ async function cycle(env,ctx,now,expires){
   if(!ok||data.results?.failed||data.results==='Import failed')status.errors.push('Check exchange '+kind)
  }
  const all=mergeQueue(pending,incoming,now,status,cache)
+ const placements=new Map()
  const ready=[],next=[],pages=[],evidence=(state?.evidence||[]).filter(x=>x.time>=now-WINDOW)
  const survivingEvidence=evidence.length
  const remember=(a,n)=>{cache[keyOf(a)]={until:now+n,signature:fingerprint(a)}}
@@ -535,6 +537,9 @@ async function cycle(env,ctx,now,expires){
   if(why!=='Future timestamp'&&!(a.releaseDay>ist(now)))remember(a,why==='Outside official day'?12*HOUR:30*60000)
  }
  for(const a of all){
+  const route=editorial(a.title,a.tier,now-a.time)
+  if(route.removed){bump(status.rejections,'Removed corporate notices');remember(a,WINDOW);continue}
+  placements.set(a,route)
   if(a.retryAt>now){next.push(a);continue}
   const decision=assess(a,now)
   if(decision==='Missing date'&&!a.listing){pages.push(a);continue}
@@ -585,9 +590,8 @@ async function cycle(env,ctx,now,expires){
  status.rawItems=status.sources.reduce((n,r)=>n+r.rawItems,0)
  status.outsideRecovery=status.sources.reduce((n,r)=>n+r.outsideRecovery,0)
  // Do not let a bulk release consume every publication slot.
- const placements=new Map()
  const rank=new Map(ready.map(a=>{
-  const r=editorial(a.title,a.tier,now-a.time)
+  const r=placements.get(a)||editorial(a.title,a.tier,now-a.time)
   placements.set(a,r)
   return [a,r.main?0:r.routine?2:1]
  }))
@@ -740,6 +744,6 @@ async function cycle(env,ctx,now,expires){
   })
   if(ctx?.waitUntil)ctx.waitUntil(task);else await task
  }
- console.log(JSON.stringify({version:"11.8",at:status.at,counts:outcome.record.hourly,fetches:status.fetches,errors:status.errors}))
+ console.log(JSON.stringify({version:"11.8.1",at:status.at,counts:outcome.record.hourly,fetches:status.fetches,errors:status.errors}))
  return outcome.record
 }
