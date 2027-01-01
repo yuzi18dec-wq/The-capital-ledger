@@ -2,7 +2,7 @@ import {appAsset,decorate} from './pwa.js';
 import {runAuto} from './auto-desk.js';
 import {guard,accountBar} from './auth.js';
 import {withStorage} from './storage.js';
-import core, {readJSON,read,archiveRead,queryArchive,readIntelligence,readMarketReports,publish,publishIntelligence,publishMarketReports,processTelegram,pruneArticles,equivalent,valid,meta,storyDate,withinRetention,companyValid,flowValid,sectorValid,reportValid} from './core.js';
+import core, {flushAlerts,readJSON,read,archiveRead,queryArchive,readIntelligence,readMarketReports,publish,publishIntelligence,publishMarketReports,processTelegram,pruneArticles,equivalent,valid,meta,storyDate,withinRetention,companyValid,flowValid,sectorValid,reportValid} from './core.js';
 const json=(body,status=200)=>Response.json(body,{status,headers:{'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}});
 const domains=['bbc.com','bbc.co.uk','aljazeera.com','france24.com','theguardian.com','indiatoday.in','indianexpress.com','bankofengland.co.uk','nseindia.com','nseindia.in','bseindia.com','sebi.gov.in','rbi.org.in','federalreserve.gov','pib.gov.in','mospi.gov.in','sec.gov','treasury.gov','bls.gov','bea.gov','nsdl.co.in','icra.in','careratings.com','crisilratings.com','indiaratings.co.in','cci.gov.in','ibbi.gov.in','nclt.gov.in','mca.gov.in','dgft.gov.in','finmin.gov.in','adanienterprises.com','adani.com','livemint.com','economictimes.indiatimes.com','business-standard.com','reuters.com','apnews.com','moneycontrol.com','cnbctv18.com','ndtvprofit.com','thehindubusinessline.com','financialexpress.com','ft.com','bloomberg.com','cnbc.com','ecb.europa.eu','imf.org','worldbank.org'];
 const urlKey=x=>{try{let u=new URL(x);if(u.protocol!=='https:'||u.username||u.password)return '';u.hash='';return u.href}catch{return ''}};
@@ -53,7 +53,12 @@ export default {
   if(env.V10_EXECUTOR==='external')return
   env=withStorage(env)
   try{await desk(env,ctx)}
-  finally{await maintenance(event,env)}
+  finally{
+   if(env.TELEGRAM_ENABLED==='true'){
+    try{await flushAlerts(env)}catch(e){console.error('Telegram delivery pending',e.name)}
+   }
+   await maintenance(event,env)
+  }
  }
 }
 async function maintenance(event,env){
@@ -72,6 +77,7 @@ async function handle(req,env,ctx){
   const asset=await appAsset(req,core,env,ctx);if(asset)return asset;
   const access=await guard(req,env); if(access.response)return access.response;
   const principal=access.principal,u=new URL(req.url);
+  if(u.pathname.startsWith('/telegram')&&!principal.owner)return json({error:'Owner only'},403);
   if(u.pathname==='/desk-review'&&req.method==='GET')return new Response(`<!doctype html><html lang="en"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Research review</title><style>body{max-width:850px;margin:32px auto;padding:0 18px;font:16px system-ui;background:#f6f8f7;color:#152b24}button{font:inherit;padding:10px 15px;background:#153e32;color:white;border:0;border-radius:8px;margin:4px}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:white;padding:16px;border:1px solid #ddd;border-radius:10px}a{color:#155d49}</style><a href="/">Back to The Capital Ledger</a><h1>Independent research review</h1><p>Each run checks feeds and publishes trusted updates. Hourly totals include all completed runs.</p><button id="run">Check this hour</button><button id="reload">Refresh status</button><p id="status" role="status"></p><pre id="draft"></pre><script>const status=document.getElementById('status'),draft=document.getElementById('draft');async function responseData(r){
  if(!(r.headers.get('content-type')||'').includes('application/json'))throw Error('Expected JSON from desk, received HTTP '+r.status+'. Check your session and Worker logs.')
  const body=await r.json()
@@ -97,7 +103,7 @@ async function handle(req,env,ctx){
    const d=await readJSON(env,'independent-draft.json',null);if(!d)return json({error:'No draft'},404);
    return json(await applyDraft(env,ctx,d));
   }
-  if(u.pathname==='/api/independent/research'&&req.method==='POST'){try{return json(await desk(env,ctx))}catch(e){return json({error:'Research failed. Refresh for the last recorded totals.'},502)}}
+  if(u.pathname==='/api/independent/research'&&req.method==='POST'){try{const result=await desk(env,ctx);if(env.TELEGRAM_ENABLED==='true')ctx.waitUntil(flushAlerts(env).catch(e=>console.error('Telegram delivery pending',e.name)));return json(result)}catch(e){return json({error:'Research failed. Refresh for the last recorded totals.'},502)}}
   const headers=new Headers(req.headers);headers.delete('oai-authenticated-user-id');headers.delete('authorization');headers.set('oai-authenticated-user-id',principal.id);
   const res=await core.fetch(new Request(req,{headers}),env,ctx);
   const out=new Headers(res.headers);out.set('Cache-Control','private, no-store');out.set('X-Content-Type-Options','nosniff');out.set('X-Frame-Options','DENY');
