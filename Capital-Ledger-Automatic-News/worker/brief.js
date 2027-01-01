@@ -359,11 +359,21 @@ export function editorial(title, tier=2, age=0){
  if(hardAdvice)return excluded('Advice or retrospective')
  const education=/\b(?:how to|stocks? to buy|why you should|should you buy|top picks|multibagger|best stocks|target prices?|stock recommendations?|buy or sell|what to expect|blueprint|case study|lessons from)\b/i.test(t)
  if(!filing&&/\b(?:markets? holidays?|markets? (?:open|closed) (?:today|tomorrow)|holiday calendar|stocks? to (?:watch|be in focus))\b/i.test(t)&&!debt&&!urgent)return excluded('Calendar or preview')
+ // Require an economic event rather than incidental finance vocabulary.
+ if(!filing&&/\b(?:wins? (?:the )?(?:league|title|tournament|cup|match)|gold medal|box office|football|cricket|sports?|film star|bollywood|actor|actress|celebrity|horoscope|movie|wedding|concert|recipe|lifestyle)\b/i.test(t)&&
+  !/\b(?:earnings|revenue|royalties|broadcast rights|sponsorship|listed company|ebitda|operating profit|share price|market cap|stock exchange|ipo|tax revenue|insolvency|bankruptcy)\b/i.test(t))
+  return excluded('No direct economic event')
+ if(!filing&&/\b(?:shares? (?:his|her|their|a (?:photo|video|story))|police (?:orders?|contract)|court orders?)\b/i.test(t)&&
+  !/\b(?:banks?|markets?|investors?|tax|securities|penalty|fine|debt|bonds?|funding|payment|shares? of|compensation|regulator|settlement|refinancing)\b/i.test(t))
+  return excluded('Unrelated use of financial terms')
  // Restrict politics to consequential outcomes, policy decisions or actual disruptions.
  const politics=!filing&&!/\b(?:club|fifa|icc|football|cricket)\b/i.test(t)&&/\b(?:elections?|runoff|confidence vote|no confidence|government shutdown|government|parliament|coalition|president|prime minister|congress|senate|cabinet|resigns?|ousted|coup)\b/i.test(t)
  const routes=/\b(?:oil|crude|refiner\w*|gas|lng|ports?|shipping|pipeline|tankers?|strait of hormuz|suez canal|red sea|grain exports?|airspace|semiconductors?)\b/i.test(t)
  const physical=/\b(?:ports?|terminals?|routes?|shipping|pipelines?|tankers?|strait|canal|sea|exports?|airspace|supply|refiner\w*|production|flows?|shipments?|infrastructure|facilit\w*)\b/i.test(t)
- const disruption=routes&&physical&&/\b(?:blockades?|blocked|blocks|shuts?|shutdown|closes?|closed|halts?|halted|disrupt\w*|attack\w*|strikes?|resumes?|reopens?|suspends?|rerout\w*)\b/i.test(t)
+ const supplyShock=/\b(?:copper|lithium|wheat|rice|fertili[sz]er|rare earths?|aluminium|aluminum|iron ore|coal|nickel|cobalt|potash)\b/i.test(t)&&
+  /\b(?:exports?|imports?|supply|shipments?|production|output|mine|smelter)\b/i.test(t)&&
+  /\b(?:halts?|halted|suspends?|suspended|stops?|restarts?|disrupted|resumes?|shuts?|curbs?|bans?|blocks?|cuts?)\b/i.test(t)
+ const disruption=supplyShock||routes&&physical&&/\b(?:blockades?|blocked|blocks|shuts?|shutdown|closes?|closed|halts?|halted|disrupt\w*|attack\w*|strikes?|resumes?|reopens?|suspends?|rerout\w*)\b/i.test(t)
  const enacted=/\b(?:approv\w*|signs?|signed|impos\w*|slaps?|levies|adopt\w*|lifts?|passes|passed|reject\w*|suspend\w*|tighten\w*|restrict\w*|bans?|banning|banned|revok\w*|introduc\w*|agrees?|agreed|takes? effect|ends?|announc\w*)\b/i.test(t)
  const fiscal=politics&&enacted&&/\b(?:budget|debt ceiling|tax\w*|spending|stimulus|funding bill|government shutdown|subsid\w*|pension reform|privati[sz]ation)\b/i.test(t)
  const transition=politics&&(!/\b(?:wins?|won|defeats?|loses?|lost)\b/i.test(t)||/\b(?:elections?|runoff|majority|confidence vote|referendum|seats?|presidency|second term|third term)\b/i.test(t))&&!/\b(?:vice president|company president|bank president|president of the board|president of the company|president of the bank)\b/i.test(t)&&/\b(?:presidential|parliamentary|general|national|snap) election\w*\b|\b(?:prime minister|president|ruling coalition|confidence vote|no confidence|military coup|ruling party|parliamentary majority|opposition party)\b/i.test(t)&&/\b(?:wins?|won|defeats?|loses?|lost|resigns?|resigned|ousted|collaps\w*|topples?|overthrown|takes power|falls)\b/i.test(t)
@@ -512,7 +522,14 @@ export function readingNote(s,route={}){
   const test=Object.hasOwn(tests,lens.label)?tests[lens.label]:null
   const fleeting=move&&!test&&!route.urgent
   const [horizon,challenge]=projection?['Next release','What actual result would contradict this forecast?']:fleeting?['Current session','If the price reversed tomorrow, what would still have changed for the business or economy?']:test||['Longer view','A year from now, what evidence would show that this mattered?']
-  const series=/\brbi\b/i.test(title)&&/\brepo rate\b/i.test(title)?'RBI repo rate':/\bindia(?:n)?\b/i.test(title)&&/\b(?:retail inflation|cpi)\b/i.test(title)?'India CPI':''
+  const series=projection?'':/\brbi\b/i.test(title)&&/\brepo rate\b/i.test(title)?'RBI repo rate':/\bindia(?:n)?\b/i.test(title)&&/\b(?:retail inflation|cpi)\b/i.test(title)?'India CPI':
+   /\bindia(?:n)?\b/i.test(title)&&/\bgdp\b/i.test(title)?'India GDP':
+   /\bindia(?:n)?\b/i.test(title)&&/\btrade deficit\b/i.test(title)?'India trade deficit':
+   /\b(?:fed|federal reserve|fomc)\b/i.test(title)&&/\b(?:interest rates?|fed funds|policy rates?|rates? (?:cuts?|hikes?)|(?:cuts?|holds?|raises?) rates?)\b/i.test(title)?'Federal Reserve rates':
+   /\b(?:us|u\.s\.?|united states)\b/i.test(title)&&/\b(?:cpi|consumer price index)\b/i.test(title)?'US CPI':
+   /\b(?:us|u\.s\.?|united states)\b/i.test(title)&&/\b(?:nonfarm |non-farm )?payrolls\b/i.test(title)?'US payrolls':
+   /\b(?:ecb|european central bank)\b/i.test(title)&&/\b(?:policy |interest |deposit )?rates?\b/i.test(title)?'ECB rates':
+   /\bbank of england\b/i.test(title)&&/\brates?\b/i.test(title)?'Bank of England rates':''
   return {horizon,challenge,series,recap:fleeting&&!projection}
  }
  const generic=/^(?:Unclear|No specific|The report does not establish|The filing gives no estimate|The available details|The (?:reported |price )?move (?:changes|alone)|The reported move|Review the linked)/i
