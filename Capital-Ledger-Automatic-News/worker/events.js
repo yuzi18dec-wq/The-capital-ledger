@@ -105,6 +105,14 @@ export class LedgerEvents {
     if(kind&&(kind!=='contract'||counterparty))action=[hit[1],kind,facts,counterparty||'',stages].join('|')
    }
   }
+  // Invert an explicit award only when both parties and the complete
+  // amount are known. An amendment, second tranche or estimate is a new event.
+  if(!/[?]|\b(?:may|could|likely|planned|plans?|proposal|proposed|up to|nearly|revis\w*|cancel\w*|amend\w*|clarif\w*|denies|not|correction|second|additional|another|extension|renewal|expected|reportedly|alleged|seeks?|tranche)\b/i.test(s[2])){
+   const award=title.match(/^([a-z][a-z ]{1,48}) awards? (?:a )?([₹$€£])\s*(\d+(?:\.\d+)?) (crore|million|billion|lakh) (?:contract|order) to ([a-z][a-z ]{1,48})$/)
+   const win=title.match(/^([a-z][a-z ]{1,48}) win (?:a )?(?:contract |order )?(?:worth )?([₹$€£])\s*(\d+(?:\.\d+)?) (crore|million|billion|lakh) (?:contract |order )?from ([a-z][a-z ]{1,48})$/)
+   const m=award||win
+   if(m&&/\b(?:contract|order)\b/.test(title))action=['award',m[award?5:1],m[award?1:5],m[2],m[3],m[4]].join('|')
+  }
   // Group exchange wrappers within a single IST day. Keep the disclosure text,
   // amounts, reporting period, revisions and instrument references in the body.
   const split=s[2].normalize('NFKC').toLowerCase().split(/\s+[—–]\s+/)
@@ -139,6 +147,9 @@ export class LedgerEvents {
   if(a.action&&a.action===b.action&&(a.action.startsWith("filing|")||Math.abs(a.pub-b.pub)<=86400000))return true
   const samePath=a.path&&a.path===b.path
   if(a.stages!==b.stages||a.facts!==b.facts)return false
+  if(a.action?.startsWith('award|')&&b.action?.startsWith('award|')&&a.action!==b.action)return false
+  if(samePath&&a.title!==b.title&&/\b(?:order|contract|debentures?|ncds?|funding|bonds?)\b/.test(a.title)&&
+   (a.tokens.size!==b.tokens.size||[...a.tokens].some(t=>!b.tokens.has(t))))return false
   if(a.day!==b.day){
    if(!a.day||!b.day||Math.abs(a.day-b.day)>1||a.recurring||b.recurring)return false
    if(!samePath&&(!a.facts||a.tokens.size<4))return false
