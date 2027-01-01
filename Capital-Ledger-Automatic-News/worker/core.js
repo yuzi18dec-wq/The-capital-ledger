@@ -334,10 +334,22 @@ async function telegramRows(env,rows){
   return !r.removed&&(r.public||r.routine&&followsNotice(s[2],m.company,prefs.watch,companies))
  })
 }
+// Add verified excerpts at read time. Historical source rows stay unchanged.
+export async function withBriefs(env,edition){
+ if(!edition?.stories?.some(s=>s[1]?.includes(' | tier=2')))return edition
+ const updates=new Map((await readJSON(env,'v12-briefs.json',[])).map(x=>[x.event,x]))
+ if(!updates.size)return edition
+ return {...edition,stories:edition.stories.map(s=>{
+  const patch=updates.get(meta(s).event)
+  if(!patch||patch.url!==s[6]||patch.title!==s[2])return s
+  const links=s[4].match(/ (?:Independent report|Also reported by) .+$/)?.[0]||''
+  return [...s.slice(0,3),patch.summary,patch.impact+links,...s.slice(5)]
+ })}
+}
 async function readerEdition(env,edition){
  const needsSource=edition.stories?.some(s=>/^Summary: (Publisher feed|Publisher page) · /.test(s[3])&&Number(meta(s).published)>Date.now()-7200000);
  const cache=needsSource?(await readJSON(env,"v10-state.json",{}))?.cache:{};
- return presentEdition(edition,cache);
+ return presentEdition(await withBriefs(env,edition),cache);
 }
 const TG_QUEUE='telegram-queue.json',TG_STATE='telegram-delivery-v2.json'
 export async function flushAlerts(env){
@@ -370,10 +382,11 @@ export async function flushAlerts(env){
  try{
   const eligible=new Set(await telegramRows(env,pending))
   const view=await readerEdition(env,{stories:pending})
-  const displayed=new Map(view.stories.map(s=>[articleKey(s),s]))
+  const deliveryKey=s=>meta(s).event||articleKey(s)
+  const displayed=new Map(view.stories.map(s=>[deliveryKey(s),s]))
   // One Telegram request per article. Commit each acknowledgement before proceeding.
   while(pending.length){
-   const row=pending.shift(),key=articleKey(row)
+   const row=pending.shift(),key=deliveryKey(row)
    const send=eligible.has(row)
    if(send){
     const s=displayed.get(key)||presentEdition({stories:[row]}).stories[0]
@@ -388,7 +401,7 @@ export async function flushAlerts(env){
    remaining=await atomic(env,async tx=>{
     const state=await readJSON(tx,TG_STATE,{})
     if(state.lease!==lease)throw Error('Lease expired')
-    const left=(await readJSON(tx,TG_QUEUE,[])).filter(s=>articleKey(s)!==key)
+    const left=(await readJSON(tx,TG_QUEUE,[])).filter(s=>deliveryKey(s)!==key)
     await tx.BUCKET.put(TG_QUEUE,JSON.stringify(left))
     await tx.BUCKET.put(TG_STATE,JSON.stringify({lastAccepted:send?new Date().toISOString():state.lastAccepted,sent,...(pending.length?{lease,until:Date.now()+90000}:{})}))
     return left.length
@@ -478,7 +491,7 @@ if(url.pathname.startsWith("/api/push/"))return pushRoute(req,env,url);
 if(url.pathname==="/api/intelligence"){if(req.method==="POST"){return Response.json(await publishIntelligence(env,await req.json()),{headers:noStore})}if(req.method!=="GET")return new Response("Method not allowed",{status:405});return Response.json({...await readIntelligence(env),exchange:await readJSON(env,'nse-companies-v94.json',null)},{headers:noStore})}
 if(url.pathname==="/api/market-reports"){if(req.method==="POST"){const d=await req.json();return Response.json(await publishMarketReports(env,d.reports),{headers:noStore})}return Response.json(await readMarketReports(env,{sessionDate:url.searchParams.get("sessionDate"),kind:url.searchParams.get("kind")}),{headers:noStore})}
 if(url.pathname==="/api/saved")return personalSaves(req,env,url);
-if(url.pathname==="/api/archive"){let d=await archiveRead(env);return Response.json(presentEdition(readerCopy(d)),{headers:noStore})}
+if(url.pathname==="/api/archive"){let d=await archiveRead(env);return Response.json(presentEdition(await withBriefs(env,readerCopy(d))),{headers:noStore})}
 if(url.pathname==="/api/preferences"){const uid=req.headers.get("oai-authenticated-user-id");if(!uid)return new Response("Sign in",{status:403});const id=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(uid))),x=>x.toString(16).padStart(2,"0")).join("");const path="watchlists/"+id+".json";if(req.method==="POST"){if(req.headers.get("origin")!==url.origin)return new Response("Forbidden",{status:403});let p=await req.json();if(p.action==='mode')p.watch=[];if(!Array.isArray(p.watch)||p.watch.length>50||!p.watch.every(x=>typeof x==="string"&&x.length<=80))return Response.json({error:"Invalid preferences"},{status:400});if(p.mode!==undefined&&!alertModes.includes(p.mode))return Response.json({error:"Invalid alert mode"},{status:400});let prior=await userPrefs(env,id);if(p.action!==undefined&&!['add','remove','mode'].includes(p.action))return Response.json({error:'Invalid watchlist action'},{status:400});let watch=p.action==='add'?uniqueWatch([...prior.watch,...p.watch]):p.action==='remove'?prior.watch.filter(w=>!p.watch.some(x=>watchKey(x)===watchKey(w))):p.action==='mode'?prior.watch:uniqueWatch(p.watch);if(watch.length>50)return Response.json({error:'Watchlist limit is 50 stocks. Remove a stock first.'},{status:400});p={watch,mode:p.mode||prior.mode};await env.BUCKET.put(path,JSON.stringify(p));return Response.json(p,{headers:noStore})}return Response.json(await userPrefs(env,id),{headers:noStore})}
 if(url.pathname==="/api/telegram/process"&&req.method==="POST")return Response.json(await processTelegram(env),{headers:noStore});
 if(url.pathname==="/api/edition"&&req.method==="POST"){const {stories}=await req.json();if(!Array.isArray(stories)||!stories.length||stories.length>100||!stories.every(valid))return Response.json({error:"Invalid story/category/source"},{status:400});if(!stories.some(visibleStory))return Response.json({error:"Only excluded corporate notices supplied"},{status:422});return Response.json(await publish(env,stories,ctx),{headers:noStore})}
