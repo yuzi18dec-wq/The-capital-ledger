@@ -303,6 +303,14 @@ export function editorial(title, tier=2, age=0){
  if(meeting&&(!outcome||/\b(?:notice|intimation|agenda|minutes of|proceedings of)\b/i.test(t)&&!/\b(?:approved|declared|allotted|raised|signed|completed)\b/i.test(t)))return remove('Meeting notice')
  if(/^(?:exchange notice|corporate announcement|securities notice|notice|intimation|general updates?|updates?|press release|compliance|announcement|credit rating)(?: xbrl)?[. ]*$/i.test(t))return remove('Routine corporate announcement')
  if(filing&&/\b(?:compliance with|notice to (?:members|shareholders)|clarifications? (?:on |regarding )?(?:acquisition|financial results)|newspaper advertisement|dispatch of (?:the )?annual report|postal ballot|investor relations calendar)\b/i.test(t)&&!/\b(?:defaulted|failed to pay|missed payment|allotted|raised)\b/i.test(t))return remove('Compliance notice')
+ // Reject the framing, not the person or the company. Preserve actual transactions.
+ const headline=String(title).replace(/[-–—_]/g,' ').replace(/\s+/g,' ')
+ const hype=/\b(?:if you (?:had )?(?:bought|invested|put)|had you invested|would be worth today|could have made|must (?:have|own|buy) stocks?|(?:top |\d+ )(?:\d+ )?(?:stocks?|shares?|picks?) (?:to buy|to own|you need|for your portfolio)|stocks? that will (?:double|triple)|top (?:\d+ )?(?:stock picks?|stocks? to buy)|next multibagger|richest (?:man|woman|person)|(?:net worth|personal fortune|billionaire wealth) (?:falls?|rises?|jumps?|drops?|surges?|shrinks?|plunges?|grows?)|(?:billion|million) (?:richer|poorer))\b/i.test(headline)
+ const guru=/\b(?:buffett|munger|market guru|market pundit|ace investor|oracle of omaha|expert who predicted|predicted the last crash)\b/i.test(headline)&&/\b(?:advice|tips?|secret|lessons?|predicts?|wisdom|favourite|favorite|recommends?|says you|warns of|would buy|stock picks?)\b/i.test(headline)
+ const omen=/\b(?:indicator|signal|pattern|death cross|golden cross|chart)\b.{0,65}\b(?:flashes|flashing|predicts?|never failed|always right|warns of|guarantees?)\b/i.test(headline)
+ const puzzle=/\b(?:paradox|defies logic|makes no sense|phillips curve (?:is )?broken)\b/i.test(headline)
+ if((hype||guru||omen||puzzle)&&!/\b(?:files for bankruptcy|defaults on|raises? .{0,22}crore|wins? .{0,50}contract|signed an agreement|imposes sanctions|cuts repo rate|acquires? a stake)\b/i.test(headline))return remove('Promotional or speculative framing')
+ if(!filing&&/\b(?:eps|earnings per share)\b/i.test(t)&&/\b(?:beats?|misses|expectations|rose|rises|grew|growth|falls?|jumps?|quarterly)\b/i.test(t))return personal('Financial results')
  // Personal coverage overrides score, including high-ranked exchange copies.
  const acquisition=/\b(?:acq|acqn|acqui(?:re[sd]?|ring|sitions?)|takeovers?|take over|buyouts?|buy out|open offer to buy)\b/i.test(t)&&!/\b(?:customer|user|talent|subscriber) acquisition (?:cost|rate|strategy)/i.test(t)
  const stake=/\b(?:buy(?:s|ing)?|bought|picks? up|takes?|purchases?|eyes|snaps? up|agrees? to buy)\b.{0,70}\b(?:stake|equity interest|controlling interest|majority interest)\b|\bstake (?:purchase|buy)\b/i.test(t)
@@ -410,6 +418,11 @@ export function editorial(title, tier=2, age=0){
  const result=/\d\s*%\s*,?\s*(?:versus|vs\.?|against|compared with)\s+(?:an? |the )?(?:expected|forecast|consensus|estimate)\b/i.test(t)||/\b(?:beat[s]?|miss(?:es|ed)?|exceed(?:ed|s)?|above|below|versus|vs\.?|against|in line with|compared (?:with|to))\s+(?:the |an? )?(?:consensus|estimate|forecast|expectation|expected|analysts?['’]? estimates?)|\b(?:raises?|cuts?|revises?|lowers?) (?:its |the )?(?:growth |earnings |inflation )?(?:guidance|forecast)\b/i.test(t)
  if(outlook&&!result&&!contextualRisk&&!/\b(?:raises|raised|allotted|approved|issues|issued|signed|imposed|voted|kept|held|hiked|cuts|hikes|keeps|holds|delivered|cut rates by)\b/i.test(t.split(/\b(?:expected to|likely to|projected to|forecast to|seen at)\b/i)[0]))
   return {main:false,public:true,routine:false,urgent:false,score:38,forecast:true,reason:'Outlook'}
+ // Routine price commentary is context only. Keep discrete developments and large shocks.
+ const recap=(macroMove||materialMove)&&!filing&&!contextualRisk&&!concreteOperation&&!actionableCapital&&!policyData&&!catalyst&&!regulatory&&
+  !/\b(?:circuit breaker|trading halt|record high|record low|all time|devaluation|crash\w*|plunges?|biggest|steepest)\b/i.test(t)&&
+  (/\b(?:sentiment|jitters|profit booking|optimism|risk appetite|investor hopes|investor fears|investors? (?:cheer|welcome|digest|worry|hope|fear)|positive cues|negative cues|amid uncertainty|bargain hunting|on cues|mixed cues|key factors|reasons why|market mood|edges?|inches?|marginally|flat|little changed)\b/i.test(t)||/\b(?:rises?|falls?|up|down|gains?|slips?|drops?|rose|fell|higher|lower)\s+(?:by )?0\.\d+\s*%/i.test(t))
+ if(recap&&!/(?<![\d.])(?:[2-9]|\d{2,})(?:\.\d+)?\s*%/.test(t))return {main:false,public:true,routine:false,urgent:false,quiet:true,score:24,reason:'Price recap'}
  const high=(strong||correction)&&!/\b(?:beyond tariff cuts|what the deal unlocks|what it means for|explainer)\b/i.test(t)
  // Rank decisions ahead of a price recap. A year, ticker or filing number adds no weight.
  const score=Math.min(100,(high?62:40)+(contextualRisk?20:regulatory||policyData||macro?14:concreteOperation||actionableCapital?10:macroMove?2:6)+(Number(tier)===1?7:Number(tier)===2?4:2)+(priced||/\d(?:[.\d]*)\s*(?:%|basis points|bps|MW\b)/i.test(t)?5:0)+(age<=7200000?6:age<=86400000?3:0))
@@ -468,6 +481,8 @@ export function readingNote(s,route={}){
   lens=topic('Capacity','What share of the new capacity has customers, and when will sales start?')
  else if(route.reason==='Acquisition'||/\b(?:takeover|merger|demerger|stake sale)\b/i.test(title))
   lens=topic('Ownership','What changes for each shareholder after financing and approvals?')
+ else if(/\b(?:eps|earnings per share)\b/i.test(title))
+  lens=topic('Earnings','Did profit grow, or did fewer shares lift EPS? Check cash flow and one-offs. Was the estimate cut during the quarter?')
  else if(route.reason==='Financial results'||/\b(?:earnings|net profit|ebitda)\b/i.test(title))
   lens=topic('Earnings','Did operating cash flow follow profit, or did one-off items affect the result?')
  else if(move)
