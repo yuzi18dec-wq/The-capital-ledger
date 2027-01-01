@@ -144,3 +144,66 @@ test('Removed notices cannot bypass the filter via official exchange feeds',()=>
   assert.equal(financial({title,label:'NSE announcements',url:'https://nsearchives.nseindia.in/corporate/a.pdf',tier:1}),false,title)
  }
 })
+
+import {readingNote} from '../worker/brief.js'
+test('V11.9 separates projected values from releases and never invents expectations',()=>{
+ const story=(title,summary='')=>['Economy','Report | tier=2',title,summary,'Market impact: Unclear.\nRisk: No specific downside.','Mint','https://www.livemint.com/one']
+ for(const title of ['Inflation expected to rise to 5%','RBI expected to cut rates next year','GDP growth projected to rise 7%']){
+  const r=editorial(title)
+  assert.ok(r.forecast&&r.public&&!r.main&&!r.urgent,title)
+  const n=readingNote(story(title),r)
+  assert.equal(n.kind,'Outlook')
+  assert.equal(n.comparison,'')
+ }
+ for(const title of ['India inflation eases to 3.2% vs consensus of 3.5%','RBI keeps repo rate unchanged','RBI raises repo rate by 25 bps as expected']){
+  assert.ok(editorial(title).main,title)
+ }
+ const title='Inflation eases to 3.2% in India',r=editorial(title)
+ for(const x of ['Inflation was 3.2% against 3.5% last year.','Two analysts agree.','Prices were down by 1.2% vs expected 2%.','3.2% vs expected 3.5% to 4%'])assert.equal(readingNote(story(title,x),r).comparison,'',x)
+ assert.equal(readingNote(story(title,'Inflation was 3.2% versus an expected 3.5%.'),r).comparison,'3.2% versus an expected 3.5%')
+})
+test('V11.9 exchange wrappers, fund names and use-of-proceeds letters cannot masquerade as fresh developments',()=>{
+ for(const title of ['NIFTY G-Sec Index Fund (9002032) — NAV 31 Dec 2026','HDFC Nifty G-Sec Index Fund — Unit Movement 31 Dec 2026','ABC ETF — NAV of 31st Dec 2026','Acme — The Exchange has received the disclosure under Regulation 29(2) of SEBI (Substantial Acquisition of Shares & Takeovers) Regulations','Company Ltd — We hereby confirm that the Commercial Papers issued by the company are used for purposes as disclosed in the Disclosure Document','Issuer Ltd — De-merger-XBRL']){
+  assert.ok(editorial(title,1).removed,title)
+ }
+ assert.ok(editorial('Issuer Ltd — Allotment of secured redeemable NCDs on private placement basis',1).main)
+ assert.ok(editorial('Acme buys a 15% stake in Beta').routine)
+ assert.ok(editorial('Acme Q3 results: profit rises 5%').routine)
+})
+test('V11.9 explanations label timing, separate the second report and use safe URLs',()=>{
+ const t='Ion Exchange shares gain 3% after bagging Rs 162 crore BPCL O&M order'
+ const s=['Markets','News | tier=3',t,'Summary: Headline only. No further details were provided.','Market impact: Unclear.\nRisk: Unknown. Independent report https://www.bbc.com/news/test','Publisher','https://www.livemint.com/one']
+ const r=editorial(t)
+ assert.ok(r.main)
+ const reader=Function('return ('+readingNote.toString()+')')()
+ const n=reader(s,r)
+ assert.deepEqual(n,readingNote(s,r))
+ assert.equal(n.kind,'Market move')
+ assert.match(n.caution,/timing/)
+ assert.match(n.question,/annual sales/)
+ assert.equal(n.summary,'')
+ assert.equal(n.other,'https://www.bbc.com/news/test')
+ assert.ok(!n.risk.includes('https'))
+ for(const url of ['javascript:alert(1)','https://www.livemint.com/x','https://user@www.bbc.com/news']){
+  s[4]='Market impact: Unclear. Independent report '+url
+  assert.equal(reader(s,r).other,'')
+ }
+})
+test('V11.9 repeated price narratives, joint releases and policy wires retain changes',()=>{
+ const idx=new LedgerEvents([],true),archive=new LedgerEvents()
+ let i=0
+ for(const [title,show] of [
+  ['Rupee falls 44 paise to 93.90 as oil jumps',true],
+  ['Rupee starts 2027 in the red, falls 44 paise to 93.90 as oil surges',false],
+  ['Rupee falls 47 paise to 93.93 as oil surges',true],
+  ['Rupee rises 44 paise to 93.90 as oil surges',true],
+  ['Trump hikes Canada auto tariffs to 35%',true],
+  ['US raises tariffs on Canadian autos from 25 to 35 percent',false],
+  ['US raises tariffs on Canadian autos from 35 to 40 percent',true],
+  ['AAA Ltd — We inform you that Example Manufacturing Limited, joint venture of the company, has successfully commenced commercial production with effect from today i.e. 1st January, 2027',true],
+  ['BBB Ltd — We inform you that Example Manufacturing Limited, joint venture of the company, has successfully commenced commercial production with effect from today i.e 1 January, 2027',false]
+ ]){
+  const s=['Markets','News | published='+now+' | event=t'+i,title,'','','','https://www.bbc.com/x'+i++]
+  assert.equal(idx.add(s),show,title);assert.equal(archive.add(s),true,title)
+ }
+})
