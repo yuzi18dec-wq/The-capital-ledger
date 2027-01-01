@@ -244,3 +244,13 @@ test('Filter distractions without hiding transactions or reported changes',()=>{
  assert.ok(editorial('RBI cuts repo rate by 25 bps').main)
  assert.ok(editorial('Sensex falls 3% amid uncertainty').main)
 })
+test('Reading horizon distinguishes market noise, forecasts and lasting developments',()=>{
+ const note=t=>readingNote(['Market','',t],editorial(t))
+ assert.ok(note('Sensex falls 300 points').recap)
+ assert.equal(note('Tejas Networks shares gain 3% after bagging Rs 162 crore order').horizon,'Delivery period')
+ assert.equal(note('Inflation expected to rise to 5%').horizon,'Next release')
+ assert.equal(note('RBI holds repo rate steady').series,'RBI repo rate')
+ assert.equal(note('India retail inflation eases to 3%').series,'India CPI')
+ assert.equal(note('US CPI rises 1%').series,'')
+ assert.match(note('RBI holds repo rate steady').challenge,/borrowers/)
+})
