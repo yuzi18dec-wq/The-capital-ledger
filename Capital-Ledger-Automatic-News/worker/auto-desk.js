@@ -182,9 +182,10 @@ export function searchPlan(now,health={}){
  const degraded=[['Moneycontrol','moneycontrol.com'],['Financial Express','financialexpress.com'],['Business Standard','business-standard.com']].filter(([name])=>health[name]?.failures>0).map(([,host])=>host)
  // Repurpose one already-budgeted Indian news search; do not add a second search.
  const fallback=!primary&&hour%4===1&&degraded.length>0
- const query=fallback?'India latest corporate market economy RBI SEBI material financial news':primary?QUERIES[Math.floor(hour/4)%QUERIES.length]:["India corporate earnings acquisitions orders capital raising IPO actual announcements","India economy RBI SEBI fiscal policy trade inflation banking actual developments","Global economy central banks elections geopolitics tariffs sanctions conflict energy shipping trade policy decisions"][hour%3]
+ const globalSlot=hour%4===2||hour%3===2
+ const query=fallback?'India latest corporate market economy RBI SEBI material financial news':primary?QUERIES[Math.floor(hour/4)%QUERIES.length]:["India corporate earnings acquisitions orders capital raising IPO actual announcements","India economy RBI SEBI fiscal policy trade inflation banking actual developments","Global economy central banks elections geopolitics tariffs sanctions conflict energy shipping trade policy decisions"][globalSlot?2:hour%3]
  // Align the publisher pool with the topic. Alternate the two India pools.
- const pool=hour%3===2?1:((Math.floor(hour/3)+hour%3)%2)*2
+ const pool=globalSlot?1:(Math.floor(hour/4)%2)*2
  const domains=[...new Set(fallback?[...degraded,'indianexpress.com','business-standard.com','livemint.com','economictimes.indiatimes.com']:primary?PRIMARY:GROUPS[pool])].filter(h=>!(health['host:'+h]?.retryAt>now))
  return {primary,query,domains,fallback: fallback?degraded.filter(h=>domains.includes(h)):[]}
 }
@@ -333,13 +334,60 @@ async function inspect(a,budget,now){
  return {...a,...info,url:finalURL,title:a.tier===3?info.title:a.title,releaseDay,dateConflict:conflict,
   timestampEvidence:[...info.timestampEvidence,...(a.feedTimes||[])],pageTitle:info.title,pageMatched:!!info.title,checkedAt:now}
 }
+// Only add work for active providers. Leave the primary cursor and cooldowns alone.
+export function extraPlan(now,health,checked={},resume=false){
+ const available=feeds.filter(([k])=>!/^(?:RBI |Business Standard|Moneycontrol|Financial Express)/.test(k)&&
+  !(health[k]?.retryAt>now)&&(!checked[k]||Date.parse(checked[k])<=now-240000))
+ available.sort(([a],[b])=>(Date.parse(checked[a])||0)-(Date.parse(checked[b])||0))
+ const group=[]
+ const take=re=>{
+  const i=available.findIndex(([k])=>re.test(k))
+  if(i>=0)group.push(...available.splice(i,1))
+ }
+ if(resume)take(/^BSE /)
+ take(/^(BBC |Guardian World|Al Jazeera|France 24|CNBC World)/)
+ take(/^(Mint|ET |Economic Times|India Today)/)
+ if(group.length<3)take(/^(NSE |BSE |SEBI)/)
+ while(group.length<4&&available.length)take(/./)
+ return {group,skipped:[]}
+}
+// A held-out comparison against the preceding edition, before admitting these
+// wires. Unmatched stories are review leads, not confirmed editorial mistakes.
+export function compareCoverage(rows,edition,now){
+ const sample=rows.filter(a=>a.feed&&recent(a.time,now)&&!isPrivate(a)&&
+  /^(?:ET Markets|ET Economy|Economic Times|Mint Markets|BBC Business|CNBC World|Guardian World)$/.test(a.label)&&
+  /\b(?:gdp|inflation|bond yields?|interest rates?|markets?|exports?|imports?|lending|banking|loans?|equities|tariffs?|taxes|sanctions|crude|ipo|debt|oil|capex|contract|funding|profits?)\b/i.test(a.title))
+ const unique=new Map(sample.map(a=>[a.url,a]))
+ const indexes=new Map(),review=[]
+ let matched=0,excluded=0
+ for(const a of [...unique.values()].sort((a,b)=>b.time-a.time).slice(0,30)){
+  const family=publisher(a.url)
+  if(!indexes.has(family))indexes.set(family,new LedgerEvents(edition.filter(s=>publisher(s[6])!==family),true))
+  if(indexes.get(family).find(['','News | published='+a.time,a.title,'','','',a.url])){matched++;continue}
+  const r=editorial(a.title,2,now-a.time)
+  if(!financial(a,r))excluded++
+  if(review.length<6)review.push({headline:a.title.slice(0,150),source:a.label,decision:r.reason,public:!!r.public})
+ }
+ const sampled=Math.min(unique.size,30)
+ return {at:iso(now),scope:'Other publishers in previous edition · 24h',sampled,matched,unmatched:sampled-matched,excluded,review}
+}
 // Keep whole entries, bound both input and retained text, disclose incomplete scans.
-export async function bse11(response,now,stats,cache={}){
+export async function bse11(response,now,stats,cache={},cursor=null){
  const reader=response.body.getReader(),decoder=new TextDecoder()
  let buf='',bytes=0,opened=false,done=false
+ let anchor=cursor?.after||'',last='',skipping=!!anchor
+ // Match a full item tail, not a numeric offset. Insertions at the head
+ // cannot shift a continuation. A vanished anchor restarts on the next scan.
+ const checkpoint=()=>{
+  if(!cursor)return
+  if(!stats.partial||skipping){delete cursor.after;if(skipping)stats.partial='anchor missing'}
+  else if(last)cursor.after=last
+  stats.hasMore=!!cursor.after
+ }
  const rows=[],seen=new Set()
  // Limit how much enters the shared queue, independently of how far we read.
  const finish=()=>{
+  checkpoint()
   rows.sort((a,b)=>a.rank-b.rank||b.time-a.time)
   stats.deferredByFeed=Math.max(0,rows.length-200)
   if(stats.deferredByFeed)stats.partial??='candidate limit'
@@ -351,14 +399,21 @@ export async function bse11(response,now,stats,cache={}){
    const part=await reader.read()
    done=part.done
    bytes+=part.value?.length||0
-   if(bytes>8000000){stats.partial='byte limit';break}
+   if(bytes>(anchor?24000000:8000000)){stats.partial='byte limit';break}
    buf+=decoder.decode(part.value,{stream:!done})
    if(!opened)opened=/<rss\b/i.test(buf)
+   if(skipping){
+    const found=buf.indexOf(anchor)
+    if(found<0){buf=buf.slice(-anchor.length);continue}
+    stats.resumed=true
+    buf=buf.slice(found+anchor.length);skipping=false
+   }
    let end
    while((end=buf.search(/<\/item>/i))!==-1){
     if(!opened)throw Error('Invalid RSS')
     const item=buf.slice(0,end+7),counts={}
     buf=buf.slice(end+7)
+    last=item.slice(item.search(/<item\b/i)).slice(-800)
     const items=feedItems(item,'BSE announcements',now,counts)
     if(counts.rawItems!==1)throw Error('Malformed XML')
     for(const k in counts)stats[k]=(stats[k]||0)+counts[k]
@@ -377,19 +432,20 @@ export async function bse11(response,now,stats,cache={}){
      const rank=a.time>now||a.feedConflict?4:!a.time?3:route.main?0:route.routine?2:1
      rows.push({rank,time:a.time||0,item:a})
     }
-    if(stats.rawItems>=4000){stats.partial='item limit';return finish()}
+    if(stats.rawItems>=(cursor?1100:4000)||cursor&&rows.length>=200){stats.partial=rows.length>=200&&cursor?'candidate limit':'item limit';return finish()}
    }
    if(buf.length>150000)throw Error('Malformed BSE item')
   }
+  if(skipping&&opened)stats.partial="anchor missing"
   if(!opened||!stats.partial&&(!/<\/rss>/i.test(buf)||/<item\b/i.test(buf)))throw Error('Invalid RSS')
   return finish()
  }finally{await reader.cancel()}
 }
-async function fetchFeed([label,u],budget,now,cache){
+async function fetchFeed([label,u],budget,now,cache,cursor){
  const {response,url:final}=await fetchSafe(u,budget)
  if(label==='BSE announcements'){
   const stats={name:label,http:response.status,at:iso(now),url:final}
-  const rows=await bse11(response,now,stats,cache)
+  const rows=await bse11(response,now,stats,cache,cursor)
   for(const a of rows)a.feed=publisher(final)===publisher(a.url)
   return {rows,stats:{...stats,count:rows.length}}
  }
@@ -493,37 +549,52 @@ async function cycle(env,ctx,now,expires){
  if(!Array.isArray(pending))throw Error('Invalid queue')
  const health=state?.health||{}
  const cache=Object.fromEntries(Object.entries(state?.cache||{}).filter(([,v])=>v.until>now))
- const budget={remaining:12}
- const status={at:iso(now),hour,mode:'V11.9 finance desk',phase:'continuous',window:{start:iso(now-WINDOW),end:iso(now)},
+ const extra=!!env.supplemental
+ const maxRequests=extra?16:12,budget={remaining:maxRequests}
+ const bse={...state?.bse}
+ const cursor=extra?{...bse}:{}
+ const status={at:iso(now),hour,mode:'V12 finance desk',job:extra?'supplemental':'primary',maxRequests,phase:'continuous',window:{start:iso(now-WINDOW),end:iso(now)},
   sources:[],errors:[],rejections:{},queueInput:pending.length,merged:0,cached:0,attempts:0,pageRequests:0,
   newStories:0,accepted:[],market:prev?.market||{},tavily:prev?.tavily||null}
  // Scan four sources per tick within the same 12-request budget. The cursor advances only with a successful commit.
- const {group,next:nextCursor,skipped}=feedPlan(state?.cursor||0,health,now,prev?.coverage?.lastChecked)
+ const {group,next:nextCursor=state?.cursor||0,skipped}=extra?
+  extraPlan(now,health,prev?.coverage?.lastChecked,!!bse.after):
+  feedPlan(state?.cursor||0,health,now,prev?.coverage?.lastChecked)
  status.rotation={selected:group.map(f=>f[0]),skipped}
  const incoming=[]
- const jobs=await Promise.allSettled(group.map(f=>fetchFeed(f,budget,now,cache)))
+ const jobs=await Promise.allSettled(group.map(f=>fetchFeed(f,budget,now,cache,cursor)))
  for(const [i,r] of jobs.entries()){
   const name=group[i][0]
   if(r.status==='rejected'){
    health[name]=failure(health[name],reason(r.reason),now)
    status.errors.push(name+' '+health[name].last)
   }else{
+   if(name==='BSE announcements'){
+    if(extra||!bse.after||!cursor.after)bse.after=cursor.after
+    status.bse={at:iso(now),pending:!!bse.after,resumed:!!r.value.stats.resumed,parsed:r.value.stats.rawItems}
+   }
    if(r.value.stats.partial)status.errors.push(name+' partial scan · '+r.value.stats.partial)
    delete health[name];status.sources.push(r.value.stats);incoming.push(...r.value.rows)
   }
  }
- if(status.tavily?.hour!==hour&&budget.remaining>=2)incoming.push(...await tavily(env,now,status,budget,health))
+ status.bse??=prev?.bse
+ status.benchmark=prev?.benchmark
+ if(extra&&incoming.length){
+  const sample=compareCoverage(incoming,(await read(env))?.stories||[],now)
+  if(sample.sampled)status.benchmark=sample
+ }
+ if(!extra&&status.tavily?.hour!==hour&&budget.remaining>=2)incoming.push(...await tavily(env,now,status,budget,health))
  // Rotate exchange observations independently, retaining the last good snapshot on failure.
  const expand=prev?.market?.equities?.result===50&&budget.remaining>=5
- if(env.AUTO_MARKET!=='false'&&(slot%3===1||expand)&&budget.remaining>=2){
+ if(!extra&&env.AUTO_MARKET!=='false'&&(slot%3===1||expand)&&budget.remaining>=2){
   const kind=expand?'equities':['indices','equities','flows','filings'][Math.floor(slot/3)%4]
   const marketBudget={remaining:Math.min(4,budget.remaining-1)},before=marketBudget.remaining
   const data=await collectMarket(env,now,marketBudget,incoming,[kind])
   budget.remaining-=before-marketBudget.remaining
   const result=data[kind]
   const ok=typeof result==='number'?result>0:typeof result==='string'&&/^\d{4}-\d\d-\d\d/.test(result)
-  status.market[kind]={at:iso(now),result,ok,asOf:data.sessionDate||(['indices','flows'].includes(kind)&&ok?result:null),results:data.results,lastGood:ok?iso(now):status.market[kind]?.lastGood}
-  if(!ok||data.results?.failed||data.results==='Import failed')status.errors.push('Check exchange '+kind)
+  status.market[kind]={at:iso(now),result,ok,previousClose:data.previousClose,asOf:data.sessionDate||data.previousClose?.asOf||(['indices','flows'].includes(kind)&&ok?result:null),results:data.results,lastGood:ok?iso(now):status.market[kind]?.lastGood}
+  if(!ok&&!data.previousClose||data.results?.failed||data.results==='Import failed')status.errors.push('Check exchange '+kind)
  }
  const all=mergeQueue(pending,incoming,now,status,cache)
  const placements=new Map()
@@ -553,9 +624,9 @@ async function cycle(env,ctx,now,expires){
   const k=publisher(a.url)
   ;(seen.has(k)?later:first).push(a);seen.add(k)
  }
- const ordered=[...first,...later],limit=Math.min(5,budget.remaining)
+ const ordered=[...first,...later],limit=Math.min(extra?9:5,Math.max(0,budget.remaining-(extra?2:0)))
  next.push(...ordered.slice(limit))
- await Promise.all(ordered.slice(0,limit).map(async a=>{
+ for(let start=0;start<limit;start+=4)await Promise.all(ordered.slice(start,Math.min(start+4,limit)).map(async a=>{
   status.attempts++;status.pageRequests++
   try{
    const result=await inspect(a,budget,now)
@@ -605,25 +676,50 @@ async function cycle(env,ctx,now,expires){
  status.searchOnly=['Indian Express Business']
  status.worldFeeds=worldFeeds.map(([name])=>name)
  status.linkCheck=prev?.linkCheck
- // Optional enrichment never gates trusted publication.
- status.enrichment={attempted:0,matched:0,errors:[]}
- for(const a of ready){
-  if(env.V10_EXECUTOR!=='worker'||budget.remaining<3||status.enrichment.attempted>=2)break
-  if(a.tier!==2||!a.feed||a.pageMatched||a.listing||/\.(pdf|xml|zip)($|\?)/i.test(a.url)||(a.feedDescription||'').length>90&&a.feedDescription!==a.title&&!/Headline only|No further details/.test(checkedBrief(a.title,a.feedDescription)[0]))continue
-  status.enrichment.attempted++
+ // Optional details are budgeted separately and never gate trusted publication.
+ const backlog=(state?.enrich||[]).filter(x=>recent(x.time,now))
+ const retries=[],patches=[],tried=new Set()
+ status.enrichment={attempted:0,matched:0,errors:[],recovered:0,expired:(state?.enrich||[]).length-backlog.length}
+ const mayFetch=()=>env.V10_EXECUTOR==='worker'&&budget.remaining>=2&&status.enrichment.attempted<(extra?5:3)
+ async function enhance(a){
+  status.enrichment.attempted++;tried.add(a.url)
   try{
    const page=await inspect(a,budget,now)
-   if(!page.pageMatched||publisher(page.url)!==publisher(a.url)||page.dateConflict||Number.isFinite(page.time)&&Math.abs(page.time-a.time)>3600000||overlap(a.title,page.pageTitle)<.55||!(page.description||page.body)){
-    status.enrichment.errors.push('Insufficient matching metadata');continue
+   if(!page.pageMatched||publisher(page.url)!==publisher(a.url)||page.dateConflict||isPrivate(page)||
+      Number.isFinite(page.time)&&Math.abs(page.time-a.time)>3600000||
+      page.releaseDay&&page.releaseDay!==ist(a.time)||overlap(a.title,page.pageTitle)<.55||
+      nums(a.title)!==nums(page.pageTitle)||revision(a.title)!==revision(page.pageTitle)){
+    status.enrichment.errors.push('Insufficient matching metadata');return
    }
    const detail=[page.description,page.body].filter(Boolean).map(x=>clean(x).slice(0,1200))
-    .find(x=>!a.title.toLowerCase().includes(x.toLowerCase())&&!/Headline only|No further details/.test(checkedBrief(a.title,x)[0]))
-   if(!detail){status.enrichment.errors.push('No usable excerpt');continue}
-   a.description=detail;status.enrichment.matched++
+    .find(x=>!a.title.toLowerCase().includes(x.toLowerCase())&&!isPrivate({description:x})&&!/Headline only|No further details/.test(checkedBrief(a.title,x)[0]))
+   if(!detail){status.enrichment.errors.push('No usable excerpt');return}
+   status.enrichment.matched++
+   return detail
   }catch(e){status.enrichment.errors.push(reason(e))}
  }
+ // Reserve one opportunity for older work before processing fresh headlines.
+ async function retry(x){
+  if(!mayFetch()||x.due>now){retries.push(x);return}
+  const detail=await enhance(x)
+  if(detail){
+   const [summary,impact]=checkedBrief(x.title,detail)
+   patches.push({url:x.url,title:x.title,event:x.event,summary,impact,at:now})
+   status.enrichment.recovered++
+  }else if(x.attempts<2)retries.push({...x,attempts:x.attempts+1,due:now+15*60000})
+  else status.enrichment.exhausted=(status.enrichment.exhausted||0)+1
+ }
+ const due=backlog.findIndex(x=>x.due<=now)
+ if(due>=0)await retry(backlog.splice(due,1)[0])
+ for(const a of ready){
+  if(!mayFetch())break
+  if(a.tier!==2||!a.feed||a.pageMatched||a.listing||!financial(a,placements.get(a))||tried.has(a.url)||/\.(pdf|xml|zip)($|\?)/i.test(a.url)||(a.feedDescription||'').length>90&&a.feedDescription!==a.title&&!/Headline only|No further details/.test(checkedBrief(a.title,a.feedDescription)[0]))continue
+  const detail=await enhance(a)
+  if(detail)a.description=detail
+ }
+ for(const x of backlog)await retry(x)
  const probe=ready.find(a=>!a.pageMatched&&!a.listing&&a.feed)
- if(probe&&budget.remaining>=3&&env.V10_EXECUTOR==='worker'){
+ if(!extra&&probe&&budget.remaining>=3&&env.V10_EXECUTOR==='worker'){
   const result={at:iso(now),url:probe.url}
   try{
    const {response}=await fetchSafe(probe.url,budget)
@@ -634,7 +730,7 @@ async function cycle(env,ctx,now,expires){
   }catch(e){result.error=reason(e)}
   status.linkCheck=result
  }
- status.fetches=12-budget.remaining
+ status.fetches=maxRequests-budget.remaining
  status.coverage={total:feeds.length,lastChecked:{...prev?.coverage?.lastChecked}}
  for(const s of status.sources)status.coverage.lastChecked[s.name]=s.at
  status.coverage.alternatives=backups.map(([name],i)=>({
@@ -642,16 +738,29 @@ async function cycle(env,ctx,now,expires){
   available:!health[name]&&Date.parse(status.coverage.lastChecked[name])>now-HOUR
  }))
  status.coverage.recent=feeds.filter(([name])=>Date.parse(status.coverage.lastChecked[name])>now-HOUR).length
+ // Positive-only lookup for titles already observed in committed history.
+ // Never infer absence. Unknown titles always take the full historical path.
+ const dates=[now,now-RECOVERY].map(t=>dateTag(ist(t)).toLowerCase()+'|')
+ const recentTitles=new Set((state?.recentTitles||[]).filter(k=>dates.some(d=>k.startsWith(d))))
  const outcome=await atomic(env,async tx=>{
   if(Date.now()>=Number(expires))throw Error('Expired lease')
   const record=structuredClone(status),carry=next.slice(),committedCache={...cache}
+  const known=new Set(recentTitles),enrich=retries.slice()
+  let hits=0
+  const audit=(a,why)=>{
+   if(a.tier>2||isPrivate(a)||!recent(a.time,now))return
+   record.review??=[]
+   if(record.review.length<10)record.review.push({source:a.label,reason:why,headline:a.title.slice(0,160)})
+  }
   // Cheap filter before any archive read or full-text identity work.
   const eligible=[]
   for(const a of ready){
    const mark=()=>{committedCache[keyOf(a)]={until:now+WINDOW,signature:fingerprint(a)}}
-   if(!financial(a,placements.get(a))){mark();bump(record.rejections,'Off topic');continue}
+   if(!financial(a,placements.get(a))){mark();bump(record.rejections,'Off topic');audit(a,placements.get(a)?.reason||'Off topic');continue}
    if(directory(a.url)&&!a.listing){mark();bump(record.rejections,'Directory without listing');continue}
-   eligible.push({a,s:makeStory(a,now,a.confirm,placements.get(a)),mark})
+   const s=makeStory(a,now,a.confirm,placements.get(a))
+   if(known.has(newsKey(s[2],dateOf(s)))){mark();hits++;bump(record.rejections,'Duplicate');continue}
+   eligible.push({a,s,mark})
   }
   // Reuse the same parsed archive and metadata in staging. This snapshot
   // lives inside a single transaction and is rebuilt on a revision conflict.
@@ -670,7 +779,7 @@ async function cycle(env,ctx,now,expires){
    if(aliasDays.size&&aliasDays.has(e?.slice(-10))){const a=alias(s);if(a)aliases.add(a)}
    const d=dateOf(s)
    if(!days.has(d))continue
-   titles.add(newsKey(s[2],d))
+   const key=newsKey(s[2],d);titles.add(key);known.add(key)
    links.add(s[6]+'|'+d+'|'+norm(s[2]))
   }
   let published
@@ -693,7 +802,7 @@ async function cycle(env,ctx,now,expires){
     (published??=LedgerEvents.forCandidates(rows,eligible.map(x=>x.s))).find(s)){
     mark();bump(record.rejections,'Duplicate');continue
    }
-   if(fresh.length>=40){
+   if(fresh.length>=(extra?64:40)){
     delete committedCache[keyOf(a)]
     const {body,...held}=a
     carry.push({...held,v10Ready:true});continue
@@ -701,15 +810,25 @@ async function cycle(env,ctx,now,expires){
    mark()
    if(alias(s))aliases.add(alias(s))
    published.add(s);titles.add(k);events.add(event);links.add(link);urls.add(s[6]);fresh.push(s)
+   known.add(k)
+   if(env.V10_EXECUTOR==='worker'&&a.tier===2&&a.feed&&!a.pageMatched&&recent(a.time,now)&&!/\.(pdf|xml|zip)($|\?)/i.test(a.url)&&
+      (/Headline only|No further details|headline does not confirm|The feed gives no/.test(s[3])||norm(s[3].replace(/^Summary: /,''))===norm(s[2]))){
+    enrich.push({url:a.url,title:s[2],time:a.time,tier:2,event,attempts:tried.has(a.url)?1:0,due:now+(tried.has(a.url)?600000:0)})
+   }
    accepted.push({url:a.url,tier:a.tier,source:a.label,time:a.time,day:a.releaseDay,firstSeen:a.queuedAt,
     checkedAt:now,timestamps:a.timestampEvidence?.slice(0,8),confirmation:a.confirm?.url,supporting})
   }
   const staged=fresh.length?await stageEdition({...tx,v10:true},fresh,true,snapshot):{added:[],notifications:[]}
   if(staged.added.length!==fresh.length)throw Error('Edition consistency failure')
-  record.archiveWork={scanned:rows.length,eligible:eligible.length,semanticIndex:!!published};record.quality={dashboard:fresh.filter(s=>meta(s).placement==='dashboard').length,routine:fresh.filter(s=>meta(s).placement==='routine').length,recovered:fresh.filter(s=>Number(meta(s).published)<now-WINDOW).length,sample:fresh.length,headlineOnly:fresh.filter(s=>s[3].includes('Headline only')).length,unknownImpact:fresh.filter(s=>/does not establish|Market impact: Unclear/.test(s[4])).length,directoryOnly:fresh.filter(s=>directory(s[6])).length}
+  record.enrichment.pending=enrich.length
+  if(patches.length){
+   const prior=await readJSON(tx,'v12-briefs.json',[])
+   await tx.BUCKET.put('v12-briefs.json',JSON.stringify([...patches,...prior.filter(x=>x.at>now-14*RECOVERY)].slice(0,500)))
+  }
+  record.archiveWork={indexHits:hits,scanned:rows.length,eligible:eligible.length,semanticIndex:!!published};record.quality={dashboard:fresh.filter(s=>meta(s).placement==='dashboard').length,routine:fresh.filter(s=>meta(s).placement==='routine').length,recovered:fresh.filter(s=>Number(meta(s).published)<now-WINDOW).length,sample:fresh.length,headlineOnly:fresh.filter(s=>s[3].includes('Headline only')).length,unknownImpact:fresh.filter(s=>/does not establish|Market impact: Unclear/.test(s[4])).length,directoryOnly:fresh.filter(s=>directory(s[6])).length}
   record.quality.global=fresh.filter(s=>s[0]==='Global').length
   record.accepted=accepted;record.newStories=fresh.length;record.deferredCandidates=carry.length
-  record.state=(record.errors.length||!['Reported','Already claimed'].includes(record.tavily?.state)||Object.keys(record.health).length||Object.values(record.market).some(x=>!x.ok)?'Degraded':'Checked')+' · '+fresh.length+' published · '+waiting.length+' awaiting corroboration'
+  record.state=(record.errors.length||!['Reported','Already claimed'].includes(record.tavily?.state)||Object.keys(record.health).length||Object.values(record.market).some(x=>!x.ok&&!x.previousClose)?'Degraded':'Checked')+' · '+fresh.length+' published · '+waiting.length+' awaiting corroboration'
   const hourly=prev?.hour===hour?structuredClone(prev.hourly):{published:0,attempts:0,batches:0,rejections:{},pageRequests:0}
   for(const [k,n] of Object.entries(record.rejections))bump(hourly.rejections,k,n)
   hourly.batches++;hourly.published+=fresh.length;hourly.attempts+=record.attempts;hourly.pageRequests+=record.pageRequests
@@ -725,7 +844,8 @@ async function cycle(env,ctx,now,expires){
   record.coverage.overdue=feeds.map(f=>f[0]).filter(k=>!(Date.parse(record.coverage.lastChecked[k])>now-2*HOUR))
   if(record.coverage.overdue.length)record.state=record.state.replace('Checked','Degraded')
   await tx.BUCKET.put('v102-quality/'+date,JSON.stringify(daily))
-  await tx.BUCKET.put(STATE,JSON.stringify({pending:carry,health,cache:committedCache,evidence:waiting,cursor:nextCursor}))
+  if(record.review?.length)await tx.BUCKET.put('v12-review/'+hour,JSON.stringify([...(await readJSON(tx,'v12-review/'+hour,[])),...record.review].slice(-60)))
+  await tx.BUCKET.put(STATE,JSON.stringify({pending:carry,bse,enrich,recentTitles:[...known].slice(-1600),health,cache:committedCache,evidence:waiting,cursor:nextCursor}))
   await tx.BUCKET.put(STATUS,JSON.stringify(record))
   if(accepted.length)await tx.BUCKET.put('v10-publications/'+now+'-'+crypto.randomUUID(),JSON.stringify(accepted))
   return {record,staged}
@@ -744,6 +864,6 @@ async function cycle(env,ctx,now,expires){
   })
   if(ctx?.waitUntil)ctx.waitUntil(task);else await task
  }
- console.log(JSON.stringify({version:"11.9",at:status.at,counts:outcome.record.hourly,fetches:status.fetches,errors:status.errors}))
+ console.log(JSON.stringify({version:"12",job:status.job,at:status.at,counts:outcome.record.hourly,fetches:status.fetches,errors:status.errors}))
  return outcome.record
 }
