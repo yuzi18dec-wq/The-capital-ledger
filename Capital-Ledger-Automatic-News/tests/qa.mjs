@@ -602,3 +602,18 @@ test('V12 review is independent of the publication filter, and excludes self mat
  story[6]='https://www.bbc.com/business/steel'
  assert.equal(compareCoverage(rows,[story],base).matched,1)
 })
+
+import {timedRead,atomic} from '../worker/storage.js'
+test('V12 stalled stream yields to a deadline and a stolen lease cannot commit',async()=>{
+ let cancelled=false
+ await assert.rejects(timedRead(10,signal=>new Promise(()=>signal.addEventListener('abort',()=>{cancelled=true}))),{name:'TimeoutError'})
+ assert.ok(cancelled)
+ const {env,get,sql}=setup()
+ const lease=String(Date.now()+100000)
+ sql.prepare('INSERT INTO ledger_documents(key,value) VALUES (?,?)').run('auto-v9-lease',lease)
+ await assert.rejects(atomic({...env,collectionLease:lease},async tx=>{
+  await tx.BUCKET.put('should-not-write','true')
+  sql.prepare('UPDATE ledger_documents SET value=? WHERE key=?').run(String(Number(lease)+1000),'auto-v9-lease')
+ }),/Expired lease/)
+ assert.equal(await get('should-not-write'),null)
+})
