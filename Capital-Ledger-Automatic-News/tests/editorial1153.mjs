@@ -218,3 +218,17 @@ test('Reader prefers the tariff rate to a bare wire in either order without losi
  }
  assert.deepEqual(new LedgerEvents([],true).distinct([short]),[short])
 })
+test('Reader pairs adjacent generic NSE incorporation XML with an explicit PDF only',()=>{
+ const row=(id,minutes,title,summary,ext)=>['Companies','Primary | tier=1 | event='+id+' | published='+(now+minutes*60000),'Example Limited — '+title,'Summary: '+summary,'','','https://nsearchives.nseindia.in/corporate/'+id+'.'+ext]
+ const xml=row('a',6,"Acquisition of 'to be incorporated companies'-XBRL",'Acquisition of to be incorporated companies.','xml')
+ const pdf=row('b',0,'Acquisition','Incorporation of wholly-owned subsidiary company.','pdf')
+ const distinct=rows=>new LedgerEvents([],true).distinct(rows)
+ assert.deepEqual(distinct([xml,pdf]),[pdf])
+ assert.deepEqual(distinct([pdf,xml]),[pdf])
+ assert.deepEqual(distinct([xml]),[xml])
+ for(const [i,value] of [[2,'Other Limited — Acquisition'],[3,'Summary: Acquisition of another business.'],[1,'Primary | published='+(now-3600000)]]){
+  const other=pdf.slice();other[i]=value
+  assert.equal(distinct([xml,other]).length,2)
+ }
+ assert.equal(new LedgerEvents().distinct([xml,pdf]).length,2)
+})
