@@ -617,3 +617,28 @@ test('V12 stalled stream yields to a deadline and a stolen lease cannot commit',
  }),/Expired lease/)
  assert.equal(await get('should-not-write'),null)
 })
+test('V12 cross-tick alerts suppress a second IPO approval wire while keeping changed terms',async()=>{
+ const {env,put,get}=setup()
+ await pairForTest(env)
+ const row=(id,title)=>['IPO','News | tier=2 | event='+id+' | published='+base,title,'Summary: test','','Mint',mint+id]
+ const a=row('first','Sebi clears Rs 1,500-cr IPOs of Royal Chain, Shreejikrupa Project')
+ const b=row('second','Upcoming IPOs in 2027: Royal Chain, Shreejikrupa Project get SEBI nod to raise ₹1,500 cr; key details of both issues')
+ const c=row('different',b[2].replace('1,500','1,600'))
+ const sent=[]
+ globalThis.fetch=async(u,opt)=>{sent.push(JSON.parse(opt.body).text);return Response.json({ok:true,result:{message_id:sent.length}})}
+ for(const x of [a,b,c]){
+  await put('telegram-queue.json',[x])
+  await flushAlerts(env)
+  assert.equal((await get('telegram-queue.json')).length,0)
+ }
+ assert.deepEqual(sent.map(x=>x.split('\n')[0]),[a[2],c[2]])
+ const t='Medtech Limited Shareholders approved Preferential issue of warrants aggregating up to Rs 526.50 crore'
+ const e=new LedgerEvents([row('1','Pharma Ltd (750766) — '+t)])
+ assert.ok(e.find(row('2','Medtech Ltd (524632) — '+t)))
+ assert.ok(!e.find(row('3','Medtech Ltd (524632) — '+t.replace('526.50','527.50'))))
+})
+test('V12 routine notices and consumer purchases do not surface as capital raising or market news',()=>{
+ for(const t of ['Bank Ltd (936454) — Intimation of Payment of Monthly Interest of Public Issue of NCDs','Acme Ltd (539143) — 1. To consider and approve the issue of equity shares by way of a Rights Issue.','Man orders Rs 1.02l 24-karat gold coin on New Year','Wall Street’s 2026 report card: Fourth straight year of gains','Stock market outlook 2027: Where to invest? Experts favour capex'])assert.ok(!editorial(t).public,t)
+ assert.ok(editorial('Acme Ltd — Board approved issue of ₹500 crore in NCDs').main)
+ assert.ok(editorial('Acme Ltd — Imposition of Penalty by BSE and NSE').routine)
+})
