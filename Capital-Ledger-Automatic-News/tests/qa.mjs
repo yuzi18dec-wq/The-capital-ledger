@@ -462,3 +462,20 @@ test('Telegram mirrors owner dashboard without browser push and retries failed b
  await worker.scheduled({scheduledTime:base},env,{})
  assert.ok(sent.some(x=>x.text.includes('RBI keeps repo rate unchanged')))
 })
+test('Telegram seeds All news once, including forecasts and quiet reports, regardless of browser mode',async()=>{
+ const {env,get,put}=setup()
+ await pairForTest(env)
+ const story=(id,title)=>['Economy','News | tier=2 | event='+id+' | published='+base,title,'Summary: test','','Mint',mint+id]
+ const stories=[story(1,'Inflation expected to rise to 5%'),story(2,'Nifty rises 0.3% on optimism'),story(3,'RBI keeps repo rate unchanged'),story(4,'Acme Q3 results: profit rises 5%'),story(5,'Other Q3 results: profit rises 5%'),story(6,'Acme Ltd — Trading Window')]
+ await put('watchlists/'+await hash(OWNER)+'.json',{watch:['Acme'],mode:'off'})
+ await put('edition.json',{stories})
+ await put('telegram-queue.json',[stories[2]])
+ const packets=[]
+ globalThis.fetch=async(u,opt)=>{packets.push(JSON.parse(opt.body).text);return Response.json({ok:true,result:{message_id:42}})}
+ assert.equal((await flushAlerts(env)).sent,4)
+ for(const s of stories.slice(0,4))assert.ok(packets[0].includes(s[2]))
+ assert.doesNotMatch(packets[0],/Other Q3|Trading Window/)
+ assert.equal((await flushAlerts(env)).sent,0)
+ assert.equal(packets.length,1)
+ assert.equal((await get('telegram-queue.json')).length,0)
+})
