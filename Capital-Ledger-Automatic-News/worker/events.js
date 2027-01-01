@@ -80,11 +80,13 @@ export class LedgerEvents {
    const quote=title.match(/\brupee (?:starts 20\d\d in the red )?(falls?|drops?|gains?|rises?) (\d+(?:\.\d+)?) paise to (\d+\.\d+)\b/)
    if(quote&&!/\b(?:open\w*|clos\w*|end\w*|may|revised|correction|forecast|against (?:the )?(?:yen|pound|euro))\b/.test(title))
     action=['inr',day,/^(?:fall|drop)/.test(quote[1])?'down':'up',quote[2],quote[3]].join('|')
-   const rate=title.match(/\bto (\d+(?:\.\d+)?)\s*%/)
-   if(rate&&/^(?:us|trump) (?:raise|boosts|hikes|increases)\b/.test(title)&&/\bcanad(?:a|ian)\b/.test(title)&&/\b(?:auto|autos|cars)\b/.test(title)&&/\btariffs?\b/.test(title)&&
-      !/\b(?:delay\w*|pauses?|suspends?|revis\w*|correction|revers\w*|exceptions?|effective|instead|exempt\w*|mexic\w*)\b/.test(title)&&
-      /^(?:us|trump) (?:raise|boosts|hikes|increases) (?:auto tariffs? (?:from|on) canada|canada auto tariffs?|tariffs? on canadian (?:autos?|cars)(?: and auto parts)?)(?: from \d+(?:\.\d+)?(?:\s*%)?)? to \d+(?:\.\d+)?\s*%(?: reigniting trade war)?$/.test(title))
-    action=['auto tariff',day,rate[1]].join('|')
+   // Only a plain increase. Exemptions, reversals, forecasts and revisions never match.
+   const tariff=title.match(/^(?:us|trump) (?:raise|boosts|hikes|increases) (?:us )?(?:(auto|steel|copper|aluminium|aluminum) tariffs? (?:from|on) (canada|mexico|china|india)|(canada|mexico|china|india) (auto|steel|copper|aluminium|aluminum) tariffs?|tariffs? on (canadian|mexican|chinese|indian) (autos?|cars|steel|copper|aluminium|aluminum)(?: and auto parts)?)(?: from \d+(?:\.\d+)?(?:\s*%)?)?(?: to (\d+(?:\.\d+)?)\s*%)?(?: reigniting trade war| in trade war escalation)?$/)
+   if(tariff){
+    const origin=tariff[2]||tariff[3]||({canadian:'canada',mexican:'mexico',chinese:'china',indian:'india'})[tariff[5]]
+    const product=(tariff[1]||tariff[4]||tariff[6]).replace(/^(?:autos|cars)$/,'auto').replace('aluminum','aluminium')
+    if(tariff[7]||!facts)action=['us tariff increase',day,origin,product,tariff[7]||''].join('|')
+   }
    const policy=title.match(/^(us|eu|uk|india|china|canada|japan) (to )?(impose|lift) (\d+(?:\.\d+)?)\s*% tariffs? on (?:imports of )?(?:refined )?(copper|steel|aluminium|aluminum|gold|silver|oil)(?: imports)?(?: from (?:january|february|march|april|may|june|july|august|september|october|november|december) \d{1,2}(?: \d{4})?)?$/)
    if(policy)action=['policy',day,...policy.slice(1)].join('|')
   }
@@ -166,6 +168,18 @@ export class LedgerEvents {
    if(a.facts&&a.stages)keys.push('action:'+prefix)
   }
   return keys
+ }
+ // Resolve shorter wires against the complete reader selection, in either arrival order.
+ // Archive insertion still uses add() and keeps the original source records.
+ distinct(rows){
+  if(!this.groupFilings)return rows.filter(row=>this.add(row))
+  const specific=new Set()
+  for(const row of rows){
+   if(!/tariff/i.test(row[2]))continue
+   const {action}=this.identity(row)
+   if(action.startsWith('us tariff increase|')&&!action.endsWith('|'))specific.add(action.slice(0,action.lastIndexOf('|')+1))
+  }
+  return rows.filter(row=>!specific.has(this.identity(row).action)&&this.add(row))
  }
  find(row){
   const a=this.identity(row)
