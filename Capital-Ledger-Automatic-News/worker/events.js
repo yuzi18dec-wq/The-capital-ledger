@@ -113,6 +113,17 @@ export class LedgerEvents {
    const m=award||win
    if(m&&/\b(?:contract|order)\b/.test(title))action=['award',m[award?5:1],m[award?1:5],m[2],m[3],m[4]].join('|')
   }
+  // SEBI approval wires put the total on either side of the issuer list.
+  // Retain issuer names, currency, amount and unit. No filings or launch dates.
+  if(/\bsebi\b/.test(title)&&/\bipos?\b/.test(title)&&!/\b(?:revised|updated|withdrawn|amended|suspended|additional|opens?|prices?|files?|up to|rejects?|not|denies|may|could)\b/i.test(s[2])){
+   const plain=title.replace(/^(?:upcoming )?ipos? in 20\d\d /,'').replace(/ key details of both issues$/,'')
+   const first=plain.match(/^sebi approve (₹\s*\d+(?:\.\d+)? (?:crore|lakh)) ipos? of ([a-z ]{3,110})$/)
+   const last=plain.match(/^([a-z ]{3,110}?) gets? sebi approve to raise (₹\s*\d+(?:\.\d+)? (?:crore|lakh))$/)
+   if(first||last){
+    const [names,amount]=first?[first[2],first[1]]:[last[1],last[2]]
+    action=['sebi ipo clearance',names.replace(/\band\b/g,' ').replace(/\s+/g,' ').trim(),amount.replace(/\s+/g,'')].join('|')
+   }
+  }
   // Group exchange wrappers within a single IST day. Keep the disclosure text,
   // amounts, reporting period, revisions and instrument references in the body.
   const split=s[2].normalize('NFKC').toLowerCase().split(/\s+[—–]\s+/)
@@ -121,6 +132,10 @@ export class LedgerEvents {
    let subject=split[1].replace(/\s*[-–]?\s*xbrl\s*$/,'').replace(/^acquisition\s*\(including agreement to acquire\)$/,'acquisition').replace(/[\s_]+/g,' ').replace(/[. ]+$/,'').trim()
    if(this.groupFilings&&issuer&&subject.length>45&&/\b(?:orders?|contracts?|agreement|commissioned)\b/.test(subject))
     action=['filing',day,issuer,subject].join('|')
+   // Multiple security codes may identify the same named issuer. A bare
+   // "approved issue" is never enough without the subject issuer and value.
+   if(/^[a-z&. ]{3,85} (?:limited|ltd\.?) shareholders? approved (?:a )?preferential issue of (?:warrants|shares)\b/.test(subject)&&/(?:rs\.?|₹|inr)\s*\d/.test(subject))
+    action=['filing',day,'preferential issue',subject].join('|')
    const venture=subject.match(/\bthat ([a-z ]{5,85} limited),? joint venture of the company,? has successfully commenced commercial production with effect from (?:today )?i\.?e\.? (\d{1,2})(?:st|nd|rd|th)? ([a-z]+),? (20\d\d)$/)
    if(this.groupFilings&&venture)action=['filing',day,'venture production',...venture.slice(1)].join('|')
    // One attachment is often indexed under several security codes.
