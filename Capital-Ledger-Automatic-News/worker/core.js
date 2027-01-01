@@ -205,6 +205,9 @@ export async function sendPush(env,items,test=null){
   const uncertain=new Set(!confirmed&&prior?.state==='unknown'?dispatched:[]);
   const candidates=[...new Map([...held,...fresh].filter(n=>!accepted.has(n.id)&&!uncertain.has(n.id)).map(n=>[n.id,n])).values()];
   const distinct=new LedgerEvents([],true)
+  // A second publisher may arrive after delivery, outside the active batch.
+  if(candidates.length)for(const n of durable)if((accepted.has(n.id)||uncertain.has(n.id))&&n.eventMeta&&n.eventLink)
+   distinct.add([n.category,n.eventMeta,n.title,n.search||'','','',n.eventLink])
   const matched=candidates.filter(n=>!n.eventMeta||!n.eventLink||distinct.add([n.category,n.eventMeta,n.title,'','','',n.eventLink]))
   if(!test&&!matched.length){
    result.skipped++;
@@ -381,13 +384,16 @@ export async function flushAlerts(env){
  let sent=0,remaining=0
  try{
   const eligible=new Set(await telegramRows(env,pending))
+  const historyKey='v12-telegram-events.json'
+  const history=(await readJSON(env,historyKey,[])).filter(x=>x.at>Date.now()-86400000)
+  const sentIndex=new LedgerEvents(history.map(x=>x.row),true)
   const view=await readerEdition(env,{stories:pending})
   const deliveryKey=s=>meta(s).event||articleKey(s)
   const displayed=new Map(view.stories.map(s=>[deliveryKey(s),s]))
   // One Telegram request per article. Commit each acknowledgement before proceeding.
   while(pending.length){
    const row=pending.shift(),key=deliveryKey(row)
-   const send=eligible.has(row)
+   const send=eligible.has(row)&&!sentIndex.find(row)
    if(send){
     const s=displayed.get(key)||presentEdition({stories:[row]}).stories[0]
     const note=readingNote(s,editorial(s[2],meta(s).tier))
@@ -397,11 +403,15 @@ export async function flushAlerts(env){
     if(sent)await new Promise(resolve=>setTimeout(resolve,1050))
     await tg(pair.token,'sendMessage',{chat_id:pair.chat,text,disable_notification:false,link_preview_options:{is_disabled:true}})
     sent++
+    sentIndex.add(row)
+    history.push({at:Date.now(),row:[row[0],row[1],row[2],'','','',row[6]]})
+    if(history.length>256)history.shift()
    }
    remaining=await atomic(env,async tx=>{
     const state=await readJSON(tx,TG_STATE,{})
     if(state.lease!==lease)throw Error('Lease expired')
     const left=(await readJSON(tx,TG_QUEUE,[])).filter(s=>deliveryKey(s)!==key)
+    if(send)await tx.BUCKET.put(historyKey,JSON.stringify(history))
     await tx.BUCKET.put(TG_QUEUE,JSON.stringify(left))
     await tx.BUCKET.put(TG_STATE,JSON.stringify({lastAccepted:send?new Date().toISOString():state.lastAccepted,sent,...(pending.length?{lease,until:Date.now()+90000}:{})}))
     return left.length
