@@ -7,7 +7,7 @@ preview_urls = false
 [vars]
 V10_EXECUTOR = "worker"
 AUTO_PUBLISH = "true"
-TELEGRAM_ENABLED = "false"
+TELEGRAM_ENABLED = "true"
 TELEGRAM_BOT_USERNAME = "CapitalLedgerNews_bot"
 [[d1_databases]]
 binding = "DB"
