@@ -76,6 +76,15 @@ export class LedgerEvents {
   let action=''
   // Display only. Group a short tariff wire with its dated expansion.
   if(this.groupFilings&&day&&!s[2].includes('?')){
+   // A repeated quote or tariff figure is one observation, even when explanations differ.
+   const quote=title.match(/\brupee (?:starts 20\d\d in the red )?(falls?|drops?|gains?|rises?) (\d+(?:\.\d+)?) paise to (\d+\.\d+)\b/)
+   if(quote&&!/\b(?:open\w*|clos\w*|end\w*|may|revised|correction|forecast|against (?:the )?(?:yen|pound|euro))\b/.test(title))
+    action=['inr',day,/^(?:fall|drop)/.test(quote[1])?'down':'up',quote[2],quote[3]].join('|')
+   const rate=title.match(/\bto (\d+(?:\.\d+)?)\s*%/)
+   if(rate&&/^(?:us|trump) (?:raise|boosts|hikes|increases)\b/.test(title)&&/\bcanad(?:a|ian)\b/.test(title)&&/\b(?:auto|autos|cars)\b/.test(title)&&/\btariffs?\b/.test(title)&&
+      !/\b(?:delay\w*|pauses?|suspends?|revis\w*|correction|revers\w*|exceptions?|effective|instead|exempt\w*|mexic\w*)\b/.test(title)&&
+      /^(?:us|trump) (?:raise|boosts|hikes|increases) (?:auto tariffs? (?:from|on) canada|canada auto tariffs?|tariffs? on canadian (?:autos?|cars)(?: and auto parts)?)(?: from \d+(?:\.\d+)?(?:\s*%)?)? to \d+(?:\.\d+)?\s*%(?: reigniting trade war)?$/.test(title))
+    action=['auto tariff',day,rate[1]].join('|')
    const policy=title.match(/^(us|eu|uk|india|china|canada|japan) (to )?(impose|lift) (\d+(?:\.\d+)?)\s*% tariffs? on (?:imports of )?(?:refined )?(copper|steel|aluminium|aluminum|gold|silver|oil)(?: imports)?(?: from (?:january|february|march|april|may|june|july|august|september|october|november|december) \d{1,2}(?: \d{4})?)?$/)
    if(policy)action=['policy',day,...policy.slice(1)].join('|')
   }
@@ -100,6 +109,10 @@ export class LedgerEvents {
   if(day&&split.length===2){
    const issuer=split[0].replace(/\s*\(\d{5,9}\)\s*$/,'').replace(/[- ]?\$\s*$/,'').replace(/\b(?:limited|ltd|pvt|private)\b\.?/g,' ').replace(/[^\p{L}\p{N}]+/gu,' ').trim().replace(/\s+/g,' ')
    let subject=split[1].replace(/\s*[-–]?\s*xbrl\s*$/,'').replace(/^acquisition\s*\(including agreement to acquire\)$/,'acquisition').replace(/[\s_]+/g,' ').replace(/[. ]+$/,'').trim()
+   if(this.groupFilings&&issuer&&subject.length>45&&/\b(?:orders?|contracts?|agreement|commissioned)\b/.test(subject))
+    action=['filing',day,issuer,subject].join('|')
+   const venture=subject.match(/\bthat ([a-z ]{5,85} limited),? joint venture of the company,? has successfully commenced commercial production with effect from (?:today )?i\.?e\.? (\d{1,2})(?:st|nd|rd|th)? ([a-z]+),? (20\d\d)$/)
+   if(this.groupFilings&&venture)action=['filing',day,'venture production',...venture.slice(1)].join('|')
    // One attachment is often indexed under several security codes.
    // Group identical generic allotment notices across PDFs only in the
    // reader and alerts. Distinct documents stay in the underlying archive.
