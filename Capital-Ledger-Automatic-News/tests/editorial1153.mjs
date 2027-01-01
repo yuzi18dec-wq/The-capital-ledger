@@ -207,3 +207,14 @@ test('V11.9 repeated price narratives, joint releases and policy wires retain ch
   assert.equal(idx.add(s),show,title);assert.equal(archive.add(s),true,title)
  }
 })
+test('Reader prefers the tariff rate to a bare wire in either order without losing revisions',()=>{
+ const row=(id,title,day=0)=>['Economy','News | published='+(now+day*86400000)+' | event='+id,title,'','','','https://example.org/news/'+id]
+ const short=row(1,'Trump raises US auto tariffs on Canada in trade war escalation')
+ const detail=row(2,'Trump boosts auto tariffs from Canada to 35%')
+ const extra=[row(3,'US hikes Canada auto tariffs to 40%'),row(4,'US hikes Mexico auto tariffs'),row(5,'US hikes Canada steel tariffs'),row(6,'US hikes Canada auto tariffs',1),row(7,'US hikes Canada auto tariffs but exempts parts')]
+ for(const rows of [[short,detail],[detail,short]]){
+  assert.deepEqual(new LedgerEvents([],true).distinct(rows.concat(extra)),[detail,...extra])
+  assert.deepEqual(new LedgerEvents().distinct(rows),rows)
+ }
+ assert.deepEqual(new LedgerEvents([],true).distinct([short]),[short])
+})
