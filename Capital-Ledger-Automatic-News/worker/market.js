@@ -2,7 +2,7 @@
 // publication time from news text. An unavailable endpoint leaves old data intact.
 import {indiaDay,calendar,localStamp} from './dates.js'
 import {publishIntelligence,publishMarketReports,readJSON,reportValid,companyValid} from './core.js'
-import {atomic} from './storage.js'
+import {atomic,timedRead} from './storage.js'
 
 const root='https://www.nseindia.in/api/'
 export const endpoints={
@@ -92,14 +92,15 @@ export function filings(data,now){
  }
  return rows.sort((a,b)=>b.time-a.time).slice(0,60)
 }
-async function dataAt(url,isXML=false,budget,depth=0){
- const res=await fetch(url,{redirect:'manual',headers:{Accept:isXML==='csv'?'text/csv, application/octet-stream':isXML?'application/xml, text/xml':'application/json'},signal:AbortSignal.timeout(9000)})
+async function dataAt(url,isXML=false,budget,depth=0,signal){
+ if(!signal)return timedRead(Math.min(9000,(budget.deadline??Infinity)-Date.now()),s=>dataAt(url,isXML,budget,depth,s))
+ const res=await fetch(url,{redirect:'manual',headers:{Accept:isXML==='csv'?'text/csv, application/octet-stream':isXML?'application/xml, text/xml':'application/json'},signal})
  if(res.status>=300&&res.status<400){
   await res.body?.cancel()
   const target=new URL(res.headers.get('location')||url,url)
   if(depth>=2||!budget.remaining||target.protocol!=='https:'||target.username||target.password||target.port||!['www.nseindia.com','www.nseindia.in','nsearchives.nseindia.com','nsearchives.nseindia.in','archives.nseindia.com','archives.nseindia.in'].includes(target.hostname))throw Error('Redirect refused')
   budget.remaining--
-  return dataAt(target.href,isXML,budget,depth+1)
+  return dataAt(target.href,isXML,budget,depth+1,signal)
  }
  if(!res.ok){await res.body?.cancel();throw Error('HTTP '+res.status)}
  if(!(isXML==='csv'?/csv|octet-stream/i:isXML?/xml/i:/json/i).test(res.headers.get('content-type')||'')){await res.body?.cancel();throw Error(isXML?'Expected XML':'Expected JSON')}
