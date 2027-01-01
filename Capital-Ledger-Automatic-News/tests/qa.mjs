@@ -500,3 +500,105 @@ test('Individual Telegram messages preserve reader summary and resume at failed 
  await flushAlerts(env)
  assert.deepEqual(accepted,[rows[0][2]+'\n\nThe committee voted unanimously.\n\n'+mint+'0',rows[1][2]+'\n\n'+mint+'1'])
 })
+
+import {extraPlan,compareCoverage,bse11} from '../worker/auto-desk.js'
+import {withBriefs} from '../worker/core.js'
+import {editorial} from '../worker/brief.js'
+test('V12 supplemental rotation excludes the nine problem sources and cannot spend Tavily credits',async()=>{
+ const {env,get,put,count}=setup()
+ env.V10_EXECUTOR='worker';env.TAVILY_API_KEY='fixture'
+ await put('v10-state.json',{cursor:6,pending:[]})
+ const plan=extraPlan(base,{'BBC World':{retryAt:base+5000}},{},true)
+ assert.equal(plan.group[0][0],'BSE announcements')
+ assert.ok(plan.group.every(([k])=>!/^(BBC World|Business Standard|Moneycontrol|Financial Express|RBI )/.test(k)))
+ const scheduledTime=Date.parse('2026-12-20T12:32:00Z')
+ await worker.scheduled({scheduledTime,cron:'2,7 * * * *'},env,{})
+ assert.equal(count.calls,4)
+ assert.equal((await get('v10-state.json')).cursor,6)
+ const s=await get('v10-status.json')
+ assert.equal(s.job,'supplemental');assert.equal(s.tavily,null);assert.equal(s.errors.length,0)
+ await worker.scheduled({scheduledTime:base,cron:'1,3 * * * *'},env,{})
+ assert.equal(count.calls,4)
+})
+test('V12 BSE continues after insertions, resets on missing anchor and preserves a late story',async()=>{
+ const cursor={},stats={}
+ const old=Array.from({length:1100},(_,i)=>item('Old '+i,'https://www.bseindia.com/old'+i,iso(base-86400100))).join('')
+ const late=item('Plant issues ₹500 crore in debentures','https://www.bseindia.com/late')
+ assert.equal((await bse11(new Response(rss(old+late)),base,stats,{},cursor)).length,0)
+ assert.ok(cursor.after)
+ const copy={...cursor},second={}
+ const stream=new ReadableStream({start(c){
+  const b=new TextEncoder().encode(rss(late+old+late))
+  for(let i=0;i<b.length;i+=681)c.enqueue(b.slice(i,i+681))
+  c.close()
+ }})
+ const more=await bse11(new Response(stream),base,second,{},cursor)
+ assert.equal(second.resumed,true);assert.equal(more.length,1)
+ assert.equal(cursor.after,undefined);assert.equal(more[0].url,'https://www.bseindia.com/late')
+ const bad={}
+ await bse11(new Response(rss(late)),base,bad,{},copy)
+ assert.equal(bad.partial,'anchor missing');assert.equal(copy.after,undefined)
+})
+test('V12 duplicate index avoids archive reads, revisions survive and notices stay silent',async()=>{
+ const {env,get,put}=setup()
+ const title='Acme wins ₹400 crore contract from West Power'
+ const a={title,feed:true,label:'Mint',time:base,url:mint+'one'}
+ await put('auto-v5-pending.json',[a])
+ assert.equal((await runAuto(env,null,base)).newStories,1)
+ const state=await get('v10-state.json')
+ await put('v10-state.json',{...state,pending:[{...a,url:mint+'two'}]})
+ const second=await runAuto(env,null,base+300000)
+ assert.equal(second.archiveWork.indexHits,1);assert.equal(second.archiveWork.scanned,0)
+ const row=(id,t)=>['Companies','News | event='+id+' | published='+base,t,'','','',mint+id]
+ const events=new LedgerEvents([row('a',title)])
+ assert.ok(events.find(row('b','West Power awards Rs 400 crore order to Acme')))
+ for(const t of ['West Power awards Rs 401 crore order to Acme','East Power awards Rs 400 crore order to Acme','West Power cancels Rs 400 crore order to Acme','West Power awards additional Rs 400 crore order to Acme'])assert.ok(!events.find(row('b',t)),t)
+ for(const t of ['Actor wins ₹200 crore contract for a movie','Athlete wins gold medal as dollar rises','Fund — Declaration of NAV','ACME — Closure of trading window'])assert.ok(!editorial(t).public,t)
+ assert.ok(editorial('Chile suspends copper exports after smelter outage').main)
+})
+test('V12 long bursts resume with 64 slots and deferred work stays durable',async()=>{
+ const {env,put,get}=setup()
+ const pending=Array.from({length:68},(_,i)=>({title:'Manufacturer '+i+' wins ₹'+(i+50)+' crore contract from West Power',url:mint+i,time:base,label:'Mint',feed:true}))
+ await put('auto-v5-pending.json',pending)
+ const r=await runAuto({...env,supplemental:true},null,base)
+ assert.equal(r.newStories,64);assert.equal(r.deferredCandidates,4)
+ await runAuto(env,null,base+300000)
+ assert.equal((await get('event-archive.json')).stories.length,68)
+})
+test('V12 retries a missing brief and applies it to the matching source only, without editing history',async()=>{
+ const {env,responses,get,put}=setup()
+ env.V10_EXECUTOR='worker'
+ const a={title:'India steel exports rise 12% in November',feed:true,label:'Mint',time:base,url:mint+'steel'}
+ await put('auto-v5-pending.json',[a])
+ responses.set(a.url,()=>new Response('Unavailable',{status:503}))
+ const r=await runAuto(env,null,base)
+ assert.equal(r.newStories,1);assert.equal(r.enrichment.pending,1)
+ const first=await get('edition.json')
+ responses.set(a.url,()=>new Response('<h1>'+a.title+'</h1><article><p>Steel shipments to Europe climbed as mills secured new supply agreements and demand from builders improved in November.</p></article>',{headers:{'content-type':'text/html'}}))
+ const follow=await runAuto({...env,supplemental:true},null,base+700000)
+ assert.equal(follow.enrichment.recovered,1);assert.equal(follow.enrichment.pending,0)
+ assert.deepEqual(await get('edition.json'),first)
+ const v=await withBriefs(env,first)
+ assert.match(v.stories[0][3],/shipments/i)
+ const changed=structuredClone(first);changed.stories[0][6]=mint+'another'
+ assert.deepEqual(await withBriefs(env,changed),changed)
+})
+test('V12 previous close retains the original date and source and expires',async()=>{
+ const {env,put,responses}=setup()
+ const t=Date.parse('2026-12-21T05:00:00Z')
+ responses.set(endpoints.indices,()=>Response.json({timestamp:iso(t)}))
+ const rows=Array.from({length:50},(_,i)=>({ticker:'STOCK'+i,asOf:'2026-12-18',change:0,price:200}))
+ await put('nse-companies-v94.json',{rows,source:{url:'https://nsearchives.nseindia.in/products/content/sec_bhavdata_full_18122026.csv'}})
+ const result=await collectMarket(env,t,{remaining:4},[],['equities'])
+ assert.equal(result.previousClose.asOf,'2026-12-18')
+ assert.equal(result.equities,'No current closing session')
+ assert.equal((await collectMarket(env,t+8*86400000,{remaining:4},[],['equities'])).previousClose,undefined)
+})
+test('V12 review is independent of the publication filter, and excludes self matches',()=>{
+ const title='India steel exports rise 12% in November'
+ const rows=[{title,feed:true,label:'Mint Markets',url:mint+'steel',time:base}]
+ const story=['Markets','News | published='+base,title,'','','',rows[0].url]
+ assert.equal(compareCoverage(rows,[story],base).matched,0)
+ story[6]='https://www.bbc.com/business/steel'
+ assert.equal(compareCoverage(rows,[story],base).matched,1)
+})
