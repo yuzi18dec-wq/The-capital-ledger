@@ -173,13 +173,33 @@ export class LedgerEvents {
  // Archive insertion still uses add() and keeps the original source records.
  distinct(rows){
   if(!this.groupFilings)return rows.filter(row=>this.add(row))
-  const specific=new Set()
+  const specific=new Set(),incorporations=new Map(),wrappers=new Map()
+  // NSE may send a generic XBRL category alongside a more informative PDF.
+  // Pair only one-to-one, same issuer, same day and filing batch. Keep ambiguous pairs.
+  for(const row of rows){
+   if(!/^https:\/\/nsearchives\.nseindia\.in\/corporate\//i.test(row[6])||!row[2].includes(' — Acquisition'))continue
+   const [issuer,subject]=row[2].split(' — ')
+   const {pub,day}=this.constructor.eventTime(row)
+   if(!Number.isFinite(pub)||!day)continue
+   const key=day+'|'+issuer.trim().toLowerCase()
+   if(subject==='Acquisition'&&/\.pdf$/i.test(row[6])&&/^Summary: Incorporation of (?:a )?wholly[- ]owned subsidiary(?: company)?\.?$/i.test(row[3])){
+    if(!incorporations.has(key))incorporations.set(key,[])
+    incorporations.get(key).push(pub)
+   }else if(/^Acquisition of ['‘]to be incorporated companies['’]-XBRL$/i.test(subject)&&/\.xml$/i.test(row[6])&&/^Summary: Acquisition of to be incorporated companies\.?$/i.test(row[3]))wrappers.set(key,wrappers.has(key)?null:{pub,row})
+  }
+  const paired=new Set()
+  for(const [key,entry] of wrappers){
+   if(!entry)continue
+   const {pub,row}=entry
+   const times=incorporations.get(key)
+   if(times?.length===1&&Math.abs(times[0]-pub)<=15*60000)paired.add(row)
+  }
   for(const row of rows){
    if(!/tariff/i.test(row[2]))continue
    const {action}=this.identity(row)
    if(action.startsWith('us tariff increase|')&&!action.endsWith('|'))specific.add(action.slice(0,action.lastIndexOf('|')+1))
   }
-  return rows.filter(row=>!specific.has(this.identity(row).action)&&this.add(row))
+  return rows.filter(row=>!paired.has(row)&&!specific.has(this.identity(row).action)&&this.add(row))
  }
  find(row){
   const a=this.identity(row)
