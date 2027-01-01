@@ -52,9 +52,20 @@ export default {
  async scheduled(event,env,ctx){
   if(env.V10_EXECUTOR==='external')return
   env=withStorage(env)
+  // Independent triggers share the existing D1 leases. A failed collection
+  // cannot cancel a delivery tick or claim a second search credit.
+  const minute=new Date(event.scheduledTime).getUTCMinutes()%5
+  if(event.cron&&(minute===1||minute===3)){
+   if(env.TELEGRAM_ENABLED==='true'){
+    const result=await flushAlerts(env)
+    console.log(JSON.stringify({job:'telegram',...result}))
+   }
+   return
+  }
+  if(event.cron&&minute===2){await desk({...env,supplemental:true},ctx);return}
   try{await desk(env,ctx)}
   finally{
-   if(env.TELEGRAM_ENABLED==='true'){
+   if(!event.cron&&env.TELEGRAM_ENABLED==='true'){
     try{await flushAlerts(env)}catch(e){console.error('Telegram delivery pending',e.name)}
    }
    await maintenance(event,env)
