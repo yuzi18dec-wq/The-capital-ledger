@@ -208,7 +208,17 @@ export async function collectMarket(env,now,budget,found,kinds=Object.keys(endpo
     })
     status.equities=rows.length;status.sessionDate=rows[0].asOf
    }
-  }catch(e){status[kind]=/^(?:HTTP \d+|Invalid CSV|Incomplete CSV|Budget deferred|No current|No dated|Response too|Expected JSON|Redirect refused)/.test(e.message)?e.message:e.name==='TimeoutError'?'Timed out':e.name==='SyntaxError'?'Malformed JSON':'Network, schema or storage failure'}
+  }catch(e){
+   if(kind==='equities'&&e.message==='No current closing session'){
+    const old=await readJSON(env,'nse-companies-v94.json',null)
+    const day=old?.rows?.[0]?.asOf
+    if(day&&calendar(day)===day&&day<indiaDay(now)&&day>=indiaDay(now-7*86400000)&&
+       old.rows.length>=50&&old.rows.every(r=>r.asOf===day&&r.price>0&&Number.isFinite(r.change))&&
+       old.source?.url==='https://nsearchives.nseindia.in/products/content/sec_bhavdata_full_'+day.split('-').reverse().join('')+'.csv'){
+     status.previousClose={asOf:day,count:old.rows.length,source:old.source.url}
+    }
+   }
+   status[kind]=/^(?:HTTP \d+|Invalid CSV|Incomplete CSV|Budget deferred|No current|No dated|Response too|Expected JSON|Redirect refused)/.test(e.message)?e.message:e.name==='TimeoutError'?'Timed out':e.name==='SyntaxError'?'Malformed JSON':'Network, schema or storage failure'}
  }
  return status
 }
