@@ -492,10 +492,33 @@ export function readingNote(s,route={}){
  else if(route.global)
   lens=topic('Global events','Which trade flows, costs or government decisions have already changed?')
  else lens=topic(route.reason||'Report','Which figure in the next primary release would change this assessment?')
+ // Reading prompts are questions, never attributed opinions or forecasts.
+ function perspective(){
+  const tests={
+   Orders:['Delivery period','Could costs rise faster than the contract payments?'],
+   Borrowing:['Next maturity','Will refinancing lower the interest bill or simply postpone repayment?'],
+   Earnings:['Next few quarters','Would profit still be growing without one-off gains and buybacks?'],
+   Capacity:['Several years','Could new supply push prices down before the plant pays for itself?'],
+   Ownership:['After completion','Could financing costs outweigh the expected savings?'],
+   Rates:['Next rate cycle','Would borrowers feel the change if banks kept lending rates steady?'],
+   'Trade & policy':['After implementation','Could buyers switch suppliers or qualify for exemptions?'],
+   'Bank lending':['Next few quarters','Are larger balances masking slower growth in borrower numbers?'],
+   'Economic data':['Next release','Would a revision or a different comparison period change the trend?'],
+   'Credit risk':['Next payment','Could available cash cover the obligation without new borrowing?'],
+   Energy:['Coming months','Could inventories or alternative routes absorb the disruption?'],
+   'Operational risk':['Next disclosure','Could insurance or reimbursement shift who bears the cost?'],
+   Funding:['After funding','Could dilution offset the benefits to existing shareholders?']
+  }
+  const test=Object.hasOwn(tests,lens.label)?tests[lens.label]:null
+  const fleeting=move&&!test&&!route.urgent
+  const [horizon,challenge]=projection?['Next release','What actual result would contradict this forecast?']:fleeting?['Current session','If the price reversed tomorrow, what would still have changed for the business or economy?']:test||['Longer view','A year from now, what evidence would show that this mattered?']
+  const series=/\brbi\b/i.test(title)&&/\brepo rate\b/i.test(title)?'RBI repo rate':/\bindia(?:n)?\b/i.test(title)&&/\b(?:retail inflation|cpi)\b/i.test(title)?'India CPI':''
+  return {horizon,challenge,series,recap:fleeting&&!projection}
+ }
  const generic=/^(?:Unclear|No specific|The report does not establish|The filing gives no estimate|The available details|The (?:reported |price )?move (?:changes|alone)|The reported move|Review the linked)/i
  const impact=pair[0].replace(/^Market impact:\s*/,'').trim(),risk=(pair[1]||'').trim()
  return {kind:projection?'Outlook':planned?'Plan':move?'Market move':/\btier=1\b/.test(s[1])?'Official release':'Reported',summary,comparison,caution,
   impact:projection||move&&lens.label==='Market move'?'':lens.effect||(!generic.test(impact)?impact:''),
   risk:projection||move&&lens.label==='Market move'?'':lens.risk||(!generic.test(risk)?risk:''),
-  question:lens.question,topic:lens.label,basis,host:host(original),other:second&&original&&host(second)!==host(original)?second.href:''}
+  ...perspective(),question:lens.question,topic:lens.label,basis,host:host(original),other:second&&original&&host(second)!==host(original)?second.href:''}
 }
