@@ -3,7 +3,7 @@ import {LedgerEvents} from './events.js'
 import {calendar,localStamp,indianAuthority,officialFields} from './dates.js';
 import {collectMarket} from './market.js';
 // Source-only independent desk. No AI calls. Keep the existing core, auth, storage and cron.
-import {atomic} from './storage.js';
+import {atomic,timedRead} from './storage.js';
 import {stageEdition,sendPush,read,readJSON,archiveRead,valid,meta} from './core.js';
 const PRIMARY=['nseindia.com','nseindia.in','bseindia.com','sebi.gov.in','rbi.org.in','federalreserve.gov','pib.gov.in','mospi.gov.in','sec.gov','treasury.gov','bls.gov','bea.gov','nsdl.co.in','icra.in','careratings.com','crisilratings.com','indiaratings.co.in','cci.gov.in','ibbi.gov.in','nclt.gov.in','mca.gov.in','dgft.gov.in','finmin.gov.in','adanienterprises.com','adani.com','ecb.europa.eu','imf.org','worldbank.org','bankofengland.co.uk','eia.gov'];
 const NEWS=['aljazeera.com','france24.com','theguardian.com','indiatoday.in','indianexpress.com','livemint.com','economictimes.indiatimes.com','business-standard.com','reuters.com','apnews.com','moneycontrol.com','cnbctv18.com','ndtvprofit.com','thehindubusinessline.com','financialexpress.com','ft.com','bloomberg.com','cnbc.com','wsj.com','bbc.com','bbc.co.uk','bbci.co.uk','asia.nikkei.com'];
@@ -146,7 +146,7 @@ function classifyCandidate(a,host){
  return null;
 }
 async function limitedText(r,limit=400000){if(!r.body)return '';const rd=r.body.getReader(),dec=new TextDecoder();let size=0,out='';try{while(size<limit){const {done,value}=await rd.read();if(done)break;const chunk=value.subarray(0,limit-size);size+=chunk.length;out+=dec.decode(chunk,{stream:true});}if(size>=limit)throw Error('Response too large');return out+dec.decode()}finally{try{await rd.cancel()}catch{}}}
-async function fetchSafe(u,budget){const origin=publisher(u);for(let n=0;n<=2;n++){if(!url(u)||publisher(u)!==origin)throw Error('disallowed source');if(budget){if(budget.remaining<=0)throw Error('Resource budget exhausted');budget.remaining--;}let r=await fetch(u,{redirect:'manual',signal:AbortSignal.timeout(12000),headers:{Accept:'text/html, application/rss+xml, application/xml, text/xml, */*'}});if(r.status>=300&&r.status<400){let next=r.headers.get('location');if(!next)throw Error('redirect missing target');try{await r.body?.cancel()}catch{};u=new URL(next,u).href;continue;}if(!r.ok){try{await r.body?.cancel()}catch{}throw Error('HTTP '+r.status);}return {response:r,url:url(u)}}throw Error('too many redirects')}
+async function fetchSafe(u,budget,signal){const origin=publisher(u);for(let n=0;n<=2;n++){if(!url(u)||publisher(u)!==origin)throw Error('disallowed source');if(budget){if(budget.remaining<=0)throw Error('Resource budget exhausted');budget.remaining--;}let r=await fetch(u,{redirect:'manual',signal:signal||AbortSignal.timeout(12000),headers:{Accept:'text/html, application/rss+xml, application/xml, text/xml, */*'}});if(r.status>=300&&r.status<400){let next=r.headers.get('location');if(!next)throw Error('redirect missing target');try{await r.body?.cancel()}catch{};u=new URL(next,u).href;continue;}if(!r.ok){try{await r.body?.cancel()}catch{}throw Error('HTTP '+r.status);}return {response:r,url:url(u)}}throw Error('too many redirects')}
 function attributes(tag){let a={};for(let m of tag.matchAll(/([\w:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/g))a[m[1].toLowerCase()]=m[2]??m[3]??m[4];return a}
 export function articleInfo(html,host=''){
  const days=[],official=indianAuthority(host);
@@ -189,12 +189,12 @@ export function searchPlan(now,health={}){
  const domains=[...new Set(fallback?[...degraded,'indianexpress.com','business-standard.com','livemint.com','economictimes.indiatimes.com']:primary?PRIMARY:GROUPS[pool])].filter(h=>!(health['host:'+h]?.retryAt>now))
  return {primary,query,domains,fallback: fallback?degraded.filter(h=>domains.includes(h)):[]}
 }
-async function search(env,now,health,usage){
+async function search(env,now,health,usage,signal){
  const {primary,query:q,domains,fallback}=searchPlan(now,health)
  usage.fallbackDomains=fallback
  usage.searchDomains=domains
  if(!domains.length)throw Error('No active search domains');
- const r=await fetch('https://api.tavily.com/search',{method:'POST',redirect:'error',headers:{Authorization:'Bearer '+env.TAVILY_API_KEY,'Content-Type':'application/json'},body:JSON.stringify({query:q,topic:primary?'general':'news',time_range:'day',include_published_date:true,include_usage:true,search_depth:'basic',auto_parameters:false,max_results:15,include_domains:domains,include_answer:false,include_raw_content:false}),signal:AbortSignal.timeout(18000)});
+ const r=await fetch('https://api.tavily.com/search',{method:'POST',redirect:'error',headers:{Authorization:'Bearer '+env.TAVILY_API_KEY,'Content-Type':'application/json'},body:JSON.stringify({query:q,topic:primary?'general':'news',time_range:'day',include_published_date:true,include_usage:true,search_depth:'basic',auto_parameters:false,max_results:15,include_domains:domains,include_answer:false,include_raw_content:false}),signal});
  if(!r.ok){await r.body?.cancel();throw Error('Tavily HTTP '+r.status)}
  const data=JSON.parse(await limitedText(r));usage.credits=data.usage?.credits??null
  if(!Array.isArray(data.results))throw Error('Invalid search payload')
@@ -320,8 +320,9 @@ function assess(a,now){
  if(a.time>now)return 'Future timestamp'
  return a.time>=now-WINDOW||a.tier<3&&recent(a.time,now)&&editorial(a.title,a.tier,now-a.time).main?'ready':'Outside rolling window'
 }
-async function inspect(a,budget,now){
- const {response,url:finalURL}=await fetchSafe(a.url,budget)
+const bounded=(budget,ms,fn)=>timedRead(Math.min(ms,budget.deadline-Date.now()),fn)
+async function inspect(a,budget,now,signal){
+ const {response,url:finalURL}=await fetchSafe(a.url,budget,signal)
  if(!/html/i.test(response.headers.get('content-type')||'')){
   await response.body?.cancel()
   throw Error('Unexpected document type')
@@ -441,8 +442,8 @@ export async function bse11(response,now,stats,cache={},cursor=null){
   return finish()
  }finally{await reader.cancel()}
 }
-async function fetchFeed([label,u],budget,now,cache,cursor){
- const {response,url:final}=await fetchSafe(u,budget)
+async function fetchFeed([label,u],budget,now,cache,cursor,signal){
+ const {response,url:final}=await fetchSafe(u,budget,signal)
  if(label==='BSE announcements'){
   const stats={name:label,http:response.status,at:iso(now),url:final}
   const rows=await bse11(response,now,stats,cache,cursor)
@@ -474,9 +475,11 @@ async function tavily(env,now,status,budget,health){
  const save=()=>env.BUCKET.put('v10-tavily/'+hour,JSON.stringify(usage))
  try{
   budget.remaining--
-  const res=await fetch('https://api.tavily.com/usage',{headers:{Authorization:'Bearer '+env.TAVILY_API_KEY},redirect:'error',signal:AbortSignal.timeout(8000)})
+  const {account,key}=await bounded(budget,8000,async signal=>{
+   const res=await fetch('https://api.tavily.com/usage',{headers:{Authorization:'Bearer '+env.TAVILY_API_KEY},redirect:'error',signal})
   if(!res.ok){await res.body?.cancel();throw Error('Tavily HTTP '+res.status)}
-  const {account,key}=JSON.parse(await limitedText(res,32000))
+   return JSON.parse(await limitedText(res,32000))
+  })
   usage.accountUsed=account?.plan_usage
   usage.accountLimit=account?.plan_limit
   usage.keyUsed=key?.usage
@@ -486,7 +489,7 @@ async function tavily(env,now,status,budget,health){
   if(!await reserveSearch(env,now)){usage.state='Local cap';status.errors.push('Tavily local cap');return []}
   usage.reserved=1;usage.state='Reserved';await save()
   budget.remaining--
-  const items=await search(env,now,health,usage)
+  const items=await bounded(budget,18000,signal=>search(env,now,health,usage,signal))
   usage.leadsByDomain={}
   for(const item of items)bump(usage.leadsByDomain,host(item.url))
   usage.results=items.length;usage.state=usage.credits===1?'Reported':'Check provider usage'
@@ -550,7 +553,7 @@ async function cycle(env,ctx,now,expires){
  const health=state?.health||{}
  const cache=Object.fromEntries(Object.entries(state?.cache||{}).filter(([,v])=>v.until>now))
  const extra=!!env.supplemental
- const maxRequests=extra?16:12,budget={remaining:maxRequests}
+ const maxRequests=extra?16:12,budget={remaining:maxRequests,deadline:Number(expires)-155000}
  const bse={...state?.bse}
  const cursor=extra?{...bse}:{}
  const status={at:iso(now),hour,mode:'V12 finance desk',job:extra?'supplemental':'primary',maxRequests,phase:'continuous',window:{start:iso(now-WINDOW),end:iso(now)},
@@ -562,7 +565,7 @@ async function cycle(env,ctx,now,expires){
   feedPlan(state?.cursor||0,health,now,prev?.coverage?.lastChecked)
  status.rotation={selected:group.map(f=>f[0]),skipped}
  const incoming=[]
- const jobs=await Promise.allSettled(group.map(f=>fetchFeed(f,budget,now,cache,cursor)))
+ const jobs=await Promise.allSettled(group.map(f=>bounded(budget,12000,signal=>fetchFeed(f,budget,now,cache,cursor,signal))))
  for(const [i,r] of jobs.entries()){
   const name=group[i][0]
   if(r.status==='rejected'){
@@ -588,7 +591,7 @@ async function cycle(env,ctx,now,expires){
  const expand=prev?.market?.equities?.result===50&&budget.remaining>=5
  if(!extra&&env.AUTO_MARKET!=='false'&&(slot%3===1||expand)&&budget.remaining>=2){
   const kind=expand?'equities':['indices','equities','flows','filings'][Math.floor(slot/3)%4]
-  const marketBudget={remaining:Math.min(4,budget.remaining-1)},before=marketBudget.remaining
+  const marketBudget={deadline:budget.deadline,remaining:Math.min(4,budget.remaining-1)},before=marketBudget.remaining
   const data=await collectMarket(env,now,marketBudget,incoming,[kind])
   budget.remaining-=before-marketBudget.remaining
   const result=data[kind]
@@ -627,9 +630,10 @@ async function cycle(env,ctx,now,expires){
  const ordered=[...first,...later],limit=Math.min(extra?9:5,Math.max(0,budget.remaining-(extra?2:0)))
  next.push(...ordered.slice(limit))
  for(let start=0;start<limit;start+=4)await Promise.all(ordered.slice(start,Math.min(start+4,limit)).map(async a=>{
+  if(Date.now()>=budget.deadline){next.push(a);return}
   status.attempts++;status.pageRequests++
   try{
-   const result=await inspect(a,budget,now)
+   const result=await bounded(budget,12000,signal=>inspect(a,budget,now,signal))
    const why=assess(result,now)
    if(why!=='ready'||isPrivate(result)){reject(a,why==='ready'?'Sensitive record':why);return}
    if(a.tier===3){
@@ -680,11 +684,11 @@ async function cycle(env,ctx,now,expires){
  const backlog=(state?.enrich||[]).filter(x=>recent(x.time,now))
  const retries=[],patches=[],tried=new Set()
  status.enrichment={attempted:0,matched:0,errors:[],recovered:0,expired:(state?.enrich||[]).length-backlog.length}
- const mayFetch=()=>env.V10_EXECUTOR==='worker'&&budget.remaining>=2&&status.enrichment.attempted<(extra?5:3)
+ const mayFetch=()=>Date.now()<budget.deadline&&env.V10_EXECUTOR==='worker'&&budget.remaining>=2&&status.enrichment.attempted<(extra?5:3)
  async function enhance(a){
   status.enrichment.attempted++;tried.add(a.url)
   try{
-   const page=await inspect(a,budget,now)
+   const page=await bounded(budget,12000,signal=>inspect(a,budget,now,signal))
    if(!page.pageMatched||publisher(page.url)!==publisher(a.url)||page.dateConflict||isPrivate(page)||
       Number.isFinite(page.time)&&Math.abs(page.time-a.time)>3600000||
       page.releaseDay&&page.releaseDay!==ist(a.time)||overlap(a.title,page.pageTitle)<.55||
@@ -719,18 +723,22 @@ async function cycle(env,ctx,now,expires){
  }
  for(const x of backlog)await retry(x)
  const probe=ready.find(a=>!a.pageMatched&&!a.listing&&a.feed)
- if(!extra&&probe&&budget.remaining>=3&&env.V10_EXECUTOR==='worker'){
+ if(Date.now()<budget.deadline&&!extra&&probe&&budget.remaining>=3&&env.V10_EXECUTOR==='worker'){
   const result={at:iso(now),url:probe.url}
   try{
-   const {response}=await fetchSafe(probe.url,budget)
+   await bounded(budget,12000,async signal=>{
+   const {response}=await fetchSafe(probe.url,budget,signal)
    result.http=response.status
    result.type=response.headers.get('content-type')?.split(';')[0]||'unknown'
    result.mismatch=/\.(pdf|xml|zip)($|\?)/i.test(probe.url)&&result.type==='text/html'
    await response.body?.cancel()
+   })
   }catch(e){result.error=reason(e)}
   status.linkCheck=result
  }
  status.fetches=maxRequests-budget.remaining
+ status.networkWindowUsedMs=Date.now()-(Number(expires)-240000)
+ if(Date.now()>=budget.deadline)status.errors.push('Network deadline reached · unfinished work retained')
  status.coverage={total:feeds.length,lastChecked:{...prev?.coverage?.lastChecked}}
  for(const s of status.sources)status.coverage.lastChecked[s.name]=s.at
  status.coverage.alternatives=backups.map(([name],i)=>({
@@ -742,7 +750,7 @@ async function cycle(env,ctx,now,expires){
  // Never infer absence. Unknown titles always take the full historical path.
  const dates=[now,now-RECOVERY].map(t=>dateTag(ist(t)).toLowerCase()+'|')
  const recentTitles=new Set((state?.recentTitles||[]).filter(k=>dates.some(d=>k.startsWith(d))))
- const outcome=await atomic(env,async tx=>{
+ const outcome=await atomic({...env,collectionLease:expires},async tx=>{
   if(Date.now()>=Number(expires))throw Error('Expired lease')
   const record=structuredClone(status),carry=next.slice(),committedCache={...cache}
   const known=new Set(recentTitles),enrich=retries.slice()
