@@ -75,13 +75,40 @@ export async function atomic(env,fn){
    checks.push("COALESCE((SELECT value FROM ledger_documents WHERE key=?),'')=?")
    values.push(prefix(k)+'rev',(await r).rev)
   }
+  // Fence the final transaction even if the owner lost its lease while
+  // waiting for D1. Never commit a stale cursor, edition or notification.
+  if(env.collectionLease){
+   if(Date.now()>=Number(env.collectionLease))throw Error('Expired lease')
+   checks.push("EXISTS(SELECT 1 FROM ledger_documents WHERE key='auto-v9-lease' AND value=?)")
+   values.push(env.collectionLease)
+  }
   const guard=stmt(db,"SELECT CASE WHEN "+checks.join(' AND ')+" THEN 1 ELSE json('ledger conflict') END AS ok",...values)
   const ops=[guard,...commands(db,writes)]
   try{await db.batch(ops);return result}
   catch(err){
    if(!/malformed JSON/i.test(String(err)+' '+String(err.cause)))throw err
+   if(env.collectionLease){
+    const owner=await stmt(db,"SELECT value FROM ledger_documents WHERE key=?",'auto-v9-lease').first()
+    if(owner?.value!==env.collectionLease)throw Error('Expired lease')
+   }
    await new Promise(resolve=>setTimeout(resolve,5*(1+round)))
   }
  }
  throw Error('Concurrent update, please retry')
+}
+
+// Bound the complete read (headers, redirects and stream), not just fetch().
+// Only use this with side-effect-free reads; D1 commits are never raced.
+export async function timedRead(ms,operation){
+ if(ms<=0)throw Error('Resource budget exhausted')
+ const controller=new AbortController()
+ let handle
+ const limit=new Promise((_,reject)=>{
+  handle=setTimeout(()=>{
+   const e=new DOMException('Read deadline','TimeoutError')
+   reject(e);controller.abort(e)
+  },ms)
+ })
+ try{return await Promise.race([operation(controller.signal),limit])}
+ finally{clearTimeout(handle)}
 }
