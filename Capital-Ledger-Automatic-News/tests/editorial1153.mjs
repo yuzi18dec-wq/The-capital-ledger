@@ -232,3 +232,15 @@ test('Reader pairs adjacent generic NSE incorporation XML with an explicit PDF o
  }
  assert.equal(new LedgerEvents().distinct([xml,pdf]).length,2)
 })
+test('Filter distractions without hiding transactions or reported changes',()=>{
+ for(const t of ['Nifty rises 0.3% on optimism','Jeff Bezos is $10 billion poorer','If you had bought Nvidia stock in 2010','Market guru predicts Nifty rally','Stock market indicator flashing red','Warren Buffett stock picks for January','Stocks rallied because of investor hopes','The stock market paradox','10 must-have stocks for 2027']){
+  const r=editorial(t)
+  assert.ok(!r.main&&(r.quiet||r.excluded),t)
+ }
+ assert.ok(editorial('Nifty rises 0.3% on optimism').quiet)
+ const t='Acme beats expectations as EPS rose 40%'
+ assert.ok(editorial(t).routine)
+ assert.match(readingNote(['Company','',t],editorial(t)).question,/fewer shares/)
+ assert.ok(editorial('RBI cuts repo rate by 25 bps').main)
+ assert.ok(editorial('Sensex falls 3% amid uncertainty').main)
+})
