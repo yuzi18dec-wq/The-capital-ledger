@@ -190,13 +190,13 @@ test('Owner page script reports HTML error and clears stale output, recovers on 
  const home=await (await worker.fetch(new Request('https://example.test/',{headers:{cookie:'__Host-ledger_session='+token}}),env,{})).text()
  for(const script of home.matchAll(/<script>([^]*?)<\/script>/g))new Script(script[1])
 })
-test('Telegram delivery disabled by default, enabled runs queue, unpaired status stays explicit',async()=>{
+test('Telegram skips unpaired backlog and shows unpaired maintenance status',async()=>{
  for(const enabled of [true,false]){
   const {env,get,responses}=setup()
   env.TELEGRAM_ENABLED=String(enabled)
   responses.set(feeds[0][1],()=>new Response(rss(item('Sample Ltd — Issue of ₹500 crore in debentures',nse+'a.pdf'))))
   await worker.scheduled({scheduledTime:Date.parse('2026-12-20T12:55:00Z')},env,{})
-  assert.equal((await get('telegram-queue.json'))?.length||0,enabled?1:0)
+  assert.equal((await get('telegram-queue.json'))?.length||0,0)
   assert.equal((await get('v10-maintenance.json')).ok,!enabled)
  }
 })
@@ -264,7 +264,7 @@ test('Cross-publisher repeats and changed tracking links collapse, corrections a
 })
 test('Same run, next run, cross-source and new Worker instance publish only one story and one alert',async()=>{
  const {sql,env,put,get}=setup()
- env.TELEGRAM_ENABLED='true'
+ await pairForTest(env)
  const article=(title,path,label='Mint')=>({title,url:path,feed:true,label,time:base-500})
  const a=article('Example Ltd wins ₹1,200 crore rail contract',mint+'story?utm_medium=email')
  const b=article('Example secures Rs 1200 cr rail contract - The Economic Times','https://economictimes.indiatimes.com/markets/story','ET Markets')
@@ -420,4 +420,45 @@ test('Discard old pending paperwork before doing page work, retain financing',as
  assert.equal(batch.rejections['Removed corporate notices'],3)
  assert.equal(batch.pageRequests,0)
  assert.deepEqual((await get('edition.json')).stories.map(s=>s[2]),titles.slice(-1))
+})
+
+import coreTelegram,{flushAlerts} from '../worker/core.js'
+async function pairForTest(env){
+ env.TELEGRAM_ENABLED='true'
+ env.TELEGRAM_BOT_USERNAME='Test_bot'
+ env.TELEGRAM_PAIRING_KEY='ab'.repeat(32)
+ const code='a'.repeat(32),previous=globalThis.fetch
+ const url='https://example.org/telegram/pair'
+ globalThis.fetch=async u=>Response.json({ok:true,result:u.endsWith('/getMe')?{username:'Test_bot'}:u.endsWith('/getUpdates')?[{message:{chat:{id:123,type:'private'},text:'/start '+code}}]:{message_id:1}})
+ try{
+  const res=await coreTelegram.fetch(new Request(url,{method:'POST',headers:{origin:'https://example.org','oai-authenticated-user-id':OWNER},body:JSON.stringify({token:'1234:'+'a'.repeat(30),code})}),env,{})
+  assert.equal(res.status,200)
+ }finally{globalThis.fetch=previous}
+}
+test('Telegram mirrors owner dashboard without browser push and retries failed bursts',async()=>{
+ const {env,get,put}=setup()
+ await pairForTest(env)
+ const s=(i,title)=>['Companies','Test | tier=2 | event=story'+i,title,'Summary: test','','Mint',mint+'story'+i]
+ const stories=Array.from({length:20},(_,i)=>s(i,'Acme wins ₹'+(100+i)+' crore contract'))
+ await put('watchlists/'+await hash(OWNER)+'.json',{watch:['Acme'],mode:'all'})
+ await put('telegram-queue.json',[...stories,s(21,'Acme Q3 results: profit rises 5%'),s(22,'Other Q3 results: profit rises 5%'),s(23,'Acme Ltd — Trading Window')])
+ globalThis.fetch=async()=>Response.json({ok:false,parameters:{retry_after:12}},{status:429})
+ await assert.rejects(flushAlerts(env))
+ assert.equal((await get('telegram-queue.json')).length,23)
+ assert.equal((await get('telegram-delivery-v2.json')).until,base+12000)
+ assert.ok((await flushAlerts(env)).busy)
+ await put('telegram-delivery-v2.json',{})
+ const sent=[]
+ globalThis.fetch=async(u,o)=>{sent.push(JSON.parse(o.body));return Response.json({ok:true,result:{message_id:2}})}
+ const outcomes=await Promise.all([flushAlerts(env),flushAlerts(env)])
+ assert.equal(sent.length,1)
+ assert.equal(sent[0].disable_notification,false)
+ for(const row of stories)assert.ok(sent[0].text.includes(row[2]))
+ assert.match(sent[0].text,/Acme Q3/)
+ assert.doesNotMatch(sent[0].text,/Other Q3|Trading Window/)
+ assert.equal((await get('telegram-queue.json')).length,0)
+ await put('watchlists/'+await hash(OWNER)+'.json',{watch:[],mode:'off'})
+ await put('telegram-queue.json',[s(30,'RBI keeps repo rate unchanged')])
+ await worker.scheduled({scheduledTime:base},env,{})
+ assert.ok(sent.some(x=>x.text.includes('RBI keeps repo rate unchanged')))
 })
