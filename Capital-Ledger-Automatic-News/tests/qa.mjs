@@ -451,11 +451,14 @@ test('Telegram mirrors owner dashboard without browser push and retries failed b
  const sent=[]
  globalThis.fetch=async(u,o)=>{sent.push(JSON.parse(o.body));return Response.json({ok:true,result:{message_id:2}})}
  const outcomes=await Promise.all([flushAlerts(env),flushAlerts(env)])
- assert.equal(sent.length,1)
- assert.equal(sent[0].disable_notification,false)
- for(const row of stories)assert.ok(sent[0].text.includes(row[2]))
- assert.match(sent[0].text,/Acme Q3/)
- assert.doesNotMatch(sent[0].text,/Other Q3|Trading Window/)
+ assert.equal(sent.length,8)
+ assert.equal((await get('telegram-queue.json')).length,15)
+ while((await get('telegram-queue.json')).length)await flushAlerts(env)
+ assert.equal(sent.length,21)
+ assert.ok(sent.every(x=>!x.disable_notification&&x.text.split('https://').length===2))
+ for(const [i,row] of stories.entries())assert.equal(sent[i].text,row[2]+"\n\ntest\n\n"+row[6])
+ assert.match(sent[20].text,/Acme Q3/)
+ assert.doesNotMatch(JSON.stringify(sent),/Other Q3|Trading Window/)
  assert.equal((await get('telegram-queue.json')).length,0)
  await put('watchlists/'+await hash(OWNER)+'.json',{watch:[],mode:'off'})
  await put('telegram-queue.json',[s(30,'RBI keeps repo rate unchanged')])
@@ -473,9 +476,27 @@ test('Telegram seeds All news once, including forecasts and quiet reports, regar
  const packets=[]
  globalThis.fetch=async(u,opt)=>{packets.push(JSON.parse(opt.body).text);return Response.json({ok:true,result:{message_id:42}})}
  assert.equal((await flushAlerts(env)).sent,4)
- for(const s of stories.slice(0,4))assert.ok(packets[0].includes(s[2]))
+ for(const s of stories.slice(0,4))assert.ok(packets.some(x=>x.includes(s[2])))
  assert.doesNotMatch(packets[0],/Other Q3|Trading Window/)
  assert.equal((await flushAlerts(env)).sent,0)
- assert.equal(packets.length,1)
+ assert.equal(packets.length,4)
  assert.equal((await get('telegram-queue.json')).length,0)
+})
+test('Individual Telegram messages preserve reader summary and resume at failed item',async()=>{
+ const {env,get,put}=setup()
+ await pairForTest(env)
+ const rows=['RBI keeps repo rate unchanged','India inflation eases to 3.2%'].map((title,i)=>['Economy','News | tier=2 | event='+i,title,i?'Summary: Headline only. No further details were provided.':'Summary: The committee voted unanimously.','','Mint',mint+i])
+ await put('telegram-queue.json',rows)
+ const accepted=[]
+ globalThis.fetch=async(u,o)=>{
+  if(accepted.length===1)return Response.json({ok:false},{status:503})
+  accepted.push(JSON.parse(o.body).text)
+  return Response.json({ok:true,result:{message_id:1}})
+ }
+ await assert.rejects(flushAlerts(env))
+ assert.deepEqual(await get('telegram-queue.json'),[rows[1]])
+ await put('telegram-delivery-v2.json',{})
+ globalThis.fetch=async(u,o)=>{accepted.push(JSON.parse(o.body).text);return Response.json({ok:true,result:{message_id:2}})}
+ await flushAlerts(env)
+ assert.deepEqual(accepted,[rows[0][2]+'\n\nThe committee voted unanimously.\n\n'+mint+'0',rows[1][2]+'\n\n'+mint+'1'])
 })
