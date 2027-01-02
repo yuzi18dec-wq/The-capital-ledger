@@ -797,7 +797,7 @@ async function cycle(env,ctx,now,expires){
   }
   // Prefer a written source over the publisher's shorter video recap
   // even when the video carries a newer RSS timestamp. Keep rank otherwise.
-  if(eligible.some(x=>/\/video/i.test(x.a.url))){
+  if(eligible.some(x=>/\/video/i.test(x.a.url)||/\b(?:strikes?|airstrikes?|attacks?)\b/i.test(x.a.title))){
    const clips=new LedgerEvents().recapRows(eligible.map(x=>x.s))
    eligible.sort((a,b)=>Number(clips.has(a.s))-Number(clips.has(b.s)))
   }
