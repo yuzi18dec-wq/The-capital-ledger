@@ -356,21 +356,25 @@ export function extraPlan(now,health,checked={},resume=false){
 // wires. Unmatched stories are review leads, not confirmed editorial mistakes.
 export function compareCoverage(rows,edition,now){
  const sample=rows.filter(a=>a.feed&&recent(a.time,now)&&!isPrivate(a)&&
-  /^(?:ET Markets|ET Economy|Economic Times|Mint Markets|BBC Business|CNBC World|Guardian World)$/.test(a.label)&&
+  /^(?:ET Markets|ET Economy|ET industry|Economic Times|Mint|Mint Companies|Mint Markets|BBC Business|CNBC World|Guardian World)$/.test(a.label)&&
   /\b(?:gdp|inflation|bond yields?|interest rates?|markets?|exports?|imports?|lending|banking|loans?|equities|tariffs?|taxes|sanctions|crude|ipo|debt|oil|capex|contract|funding|profits?)\b/i.test(a.title))
  const unique=new Map(sample.map(a=>[a.url,a]))
- const indexes=new Map(),review=[]
- let matched=0,excluded=0
+ const indexes=new Map(),review=[],bySource={}
+ const priorLinks=new Set(edition.map(s=>s[6]))
+ let matched=0,excluded=0,alreadyListed=0
  for(const a of [...unique.values()].sort((a,b)=>b.time-a.time).slice(0,30)){
   const family=publisher(a.url)
+  const counts=bySource[a.label]??={sampled:0,matched:0,listed:0,excluded:0}
+  counts.sampled++
   if(!indexes.has(family))indexes.set(family,new LedgerEvents(edition.filter(s=>publisher(s[6])!==family),true))
-  if(indexes.get(family).find(['','News | published='+a.time,a.title,'','','',a.url])){matched++;continue}
+  if(indexes.get(family).find(['','News | published='+a.time,a.title,'','','',a.url])){matched++;counts.matched++;continue}
+  if(priorLinks.has(a.url)){alreadyListed++;counts.listed++;continue}
   const r=editorial(a.title,2,now-a.time)
-  if(!financial(a,r))excluded++
+  if(!financial(a,r)){excluded++;counts.excluded++}
   if(review.length<6)review.push({headline:a.title.slice(0,150),source:a.label,decision:r.reason,public:!!r.public})
  }
  const sampled=Math.min(unique.size,30)
- return {at:iso(now),scope:'Other publishers in previous edition · 24h',sampled,matched,unmatched:sampled-matched,excluded,review}
+ return {at:iso(now),scope:'24h headlines vs preceding edition. Unmatched does not imply missed news.',sampled,matched,alreadyListed,unmatched:sampled-matched,unlisted:sampled-matched-alreadyListed,excluded,bySource,review}
 }
 // Keep whole entries, bound both input and retained text, disclose incomplete scans.
 export async function bse11(response,now,stats,cache={},cursor=null){
@@ -753,7 +757,7 @@ async function cycle(env,ctx,now,expires){
  const outcome=await atomic({...env,collectionLease:expires},async tx=>{
   if(Date.now()>=Number(expires))throw Error('Expired lease')
   const record=structuredClone(status),carry=next.slice(),committedCache={...cache}
-  const known=new Set(recentTitles),enrich=retries.slice()
+  const known=new Set(recentTitles),newest=new Set(),enrich=retries.slice()
   let hits=0
   const audit=(a,why)=>{
    if(a.tier>2||isPrivate(a)||!recent(a.time,now))return
@@ -767,7 +771,8 @@ async function cycle(env,ctx,now,expires){
    if(!financial(a,placements.get(a))){mark();bump(record.rejections,'Off topic');audit(a,placements.get(a)?.reason||'Off topic');continue}
    if(directory(a.url)&&!a.listing){mark();bump(record.rejections,'Directory without listing');continue}
    const s=makeStory(a,now,a.confirm,placements.get(a))
-   if(known.has(newsKey(s[2],dateOf(s)))){mark();hits++;bump(record.rejections,'Duplicate');continue}
+   const cachedTitle=newsKey(s[2],dateOf(s))
+   if(known.has(cachedTitle)){newest.add(cachedTitle);mark();hits++;bump(record.rejections,'Duplicate');continue}
    eligible.push({a,s,mark})
   }
   // Reuse the same parsed archive and metadata in staging. This snapshot
@@ -787,7 +792,7 @@ async function cycle(env,ctx,now,expires){
    if(aliasDays.size&&aliasDays.has(e?.slice(-10))){const a=alias(s);if(a)aliases.add(a)}
    const d=dateOf(s)
    if(!days.has(d))continue
-   const key=newsKey(s[2],d);titles.add(key);known.add(key)
+   const key=newsKey(s[2],d);titles.add(key);if(newest.size<1600)newest.add(key)
    links.add(s[6]+'|'+d+'|'+norm(s[2]))
   }
   let published
@@ -818,7 +823,7 @@ async function cycle(env,ctx,now,expires){
    mark()
    if(alias(s))aliases.add(alias(s))
    published.add(s);titles.add(k);events.add(event);links.add(link);urls.add(s[6]);fresh.push(s)
-   known.add(k)
+   newest.add(k)
    if(env.V10_EXECUTOR==='worker'&&a.tier===2&&a.feed&&!a.pageMatched&&recent(a.time,now)&&!/\.(pdf|xml|zip)($|\?)/i.test(a.url)&&
       (/Headline only|No further details|headline does not confirm|The feed gives no/.test(s[3])||norm(s[3].replace(/^Summary: /,''))===norm(s[2]))){
     enrich.push({url:a.url,title:s[2],time:a.time,tier:2,event,attempts:tried.has(a.url)?1:0,due:now+(tried.has(a.url)?600000:0)})
@@ -844,7 +849,12 @@ async function cycle(env,ctx,now,expires){
   hourly.rejected=Object.values(hourly.rejections).reduce((a,b)=>a+b,0)
   record.hourly=hourly
   const date=ist(now),daily=prev?.daily?.date===date?{...prev.daily}:{date}
-  const totals={...record.quality,offTopic:record.rejections['Off topic']||0,duplicates:record.rejections.Duplicate||0,
+  const totals={...record.quality,
+   primaryChecks:Number(!extra),extraChecks:Number(extra),indexHits:hits,
+   fullScans:Number(rows.length>0),bseContinuations:Number(record.bse?.at===record.at&&record.bse.resumed),
+   pageRequests:record.pageRequests,briefAttempts:record.enrichment.attempted,briefRecovered:record.enrichment.recovered,
+   briefExhausted:record.enrichment.exhausted||0,noticesRemoved:(record.rejections['Removed corporate notices']||0)+record.sources.reduce((n,x)=>n+(x.removedNotices||0),0),
+   offTopic:record.rejections['Off topic']||0,duplicates:record.rejections.Duplicate||0,
    review:fresh.filter(s=>s[4].includes('figures need review')).length,
    probes:Number(record.linkCheck?.at===iso(now)),linkWarnings:Number(record.linkCheck?.at===iso(now)&&!!(record.linkCheck.error||record.linkCheck.mismatch))}
   for(const [key,n] of Object.entries(totals))daily[key]=(daily[key]||0)+n
@@ -852,8 +862,15 @@ async function cycle(env,ctx,now,expires){
   record.coverage.overdue=feeds.map(f=>f[0]).filter(k=>!(Date.parse(record.coverage.lastChecked[k])>now-2*HOUR))
   if(record.coverage.overdue.length)record.state=record.state.replace('Checked','Degraded')
   await tx.BUCKET.put('v102-quality/'+date,JSON.stringify(daily))
-  if(record.review?.length)await tx.BUCKET.put('v12-review/'+hour,JSON.stringify([...(await readJSON(tx,'v12-review/'+hour,[])),...record.review].slice(-60)))
-  await tx.BUCKET.put(STATE,JSON.stringify({pending:carry,bse,enrich,recentTitles:[...known].slice(-1600),health,cache:committedCache,evidence:waiting,cursor:nextCursor}))
+  // Bound the review history to one document per day, with enough detail
+  // to distinguish a fresh lead from an already-listed story or a rejection.
+  if(record.review?.length||record.benchmark?.at===record.at){
+   const reviewKey='v12-review/day-'+date
+   const samples=await readJSON(tx,reviewKey,[])
+   samples.push({at:record.at,rejected:record.review||[],benchmark:record.benchmark?.at===record.at?record.benchmark:undefined})
+   await tx.BUCKET.put(reviewKey,JSON.stringify(samples.slice(-48)))
+  }
+  await tx.BUCKET.put(STATE,JSON.stringify({pending:carry,bse,enrich,recentTitles:[...new Set([...fresh.map(s=>newsKey(s[2],dateOf(s))),...newest,...known])].slice(0,1600),health,cache:committedCache,evidence:waiting,cursor:nextCursor}))
   await tx.BUCKET.put(STATUS,JSON.stringify(record))
   if(accepted.length)await tx.BUCKET.put('v10-publications/'+now+'-'+crypto.randomUUID(),JSON.stringify(accepted))
   return {record,staged}
