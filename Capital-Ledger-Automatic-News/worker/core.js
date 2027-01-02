@@ -404,7 +404,7 @@ export async function flushAlerts(env){
     await tg(pair.token,'sendMessage',{chat_id:pair.chat,text,disable_notification:false,link_preview_options:{is_disabled:true}})
     sent++
     sentIndex.add(row)
-    history.push({at:Date.now(),row:[row[0],row[1],row[2],'','','',row[6]]})
+    history.push({at:Date.now(),row:[row[0],row[1],row[2],row[3].slice(0,500),'','',row[6]]})
     if(history.length>256)history.shift()
    }
    remaining=await atomic(env,async tx=>{
