@@ -74,6 +74,14 @@ export class LedgerEvents {
   const recurring=/\b(?:daily|weekly|morning|closing|auction|report|roundup|snapshot|wrap|dividend|market today|trading window)\b/.test(title)
   // Match agency actions across time zones without merging market reactions or revisions.
   let action=''
+  // Merge bare dispatches only. Named targets, later waves, commodity
+  // reactions, and retaliation are separate developments.
+  if(day&&!facts&&!s[2].includes('?')){
+   const wire=title.replace(/\b(?:united states|u s)\b/g,'us').replace(/^(?:middle east crisis live |iran war live )?(?:trump says (?:the )?)?/,'')
+   const strike=wire.match(/^(us and israel|us israel|israel and us|us|israel|iran|china) (?:has |have )?(?:launch(?:es|ed)?|conduct(?:s|ed)?) (?:(?:joint|major|military|air) )*(?:strikes?|airstrikes?|attacks?) (?:on|against|targeting) (iran|israel|taiwan)(?: as trump reignites conflict)?$/)
+   if(strike&&!/\b(?:fresh|second|another|further|new wave|retaliat\w*|correction|denies|revised)\b/i.test(s[3]||''))
+    action=['strike',day,strike[1].includes('us')&&strike[1].includes('israel')?'us israel':strike[1],strike[2]].join('|')
+  }
   // Display only. Group a short tariff wire with its dated expansion.
   if(this.groupFilings&&day&&!s[2].includes('?')){
    // A repeated quote or tariff figure is one observation, even when explanations differ.
@@ -81,11 +89,16 @@ export class LedgerEvents {
    if(quote&&!/\b(?:open\w*|clos\w*|end\w*|may|revised|correction|forecast|against (?:the )?(?:yen|pound|euro))\b/.test(title))
     action=['inr',day,/^(?:fall|drop)/.test(quote[1])?'down':'up',quote[2],quote[3]].join('|')
    // Only a plain increase. Exemptions, reversals, forecasts and revisions never match.
-   const tariff=title.match(/^(?:us|trump) (?:raise|boosts|hikes|increases) (?:us )?(?:(auto|steel|copper|aluminium|aluminum) tariffs? (?:from|on) (canada|mexico|china|india)|(canada|mexico|china|india) (auto|steel|copper|aluminium|aluminum) tariffs?|tariffs? on (canadian|mexican|chinese|indian) (autos?|cars|steel|copper|aluminium|aluminum)(?: and auto parts)?)(?: from \d+(?:\.\d+)?(?:\s*%)?)?(?: to (\d+(?:\.\d+)?)\s*%)?(?: reigniting trade war| in trade war escalation)?$/)
+   // A short follow-up without a new rate is subordinate to a named
+   // rate on the same day. Do not merge exemptions or a different measure.
+   const wire=title.replace(/\b(?:cars?|vehicles?) tariffs?\b/g,'auto tariffs')
+    .replace(/ why it s a major escalation of trade war$/,'')
+    .replace(/^(?:trump|us) escalates trade war with (canada|china|india|mexico) over auto tariffs$/,'us raise $1 auto tariffs')
+   const tariff=wire.match(/^(?:us|trump) (?:raise|boosts|hikes|increases) (?:us )?(?:(auto|steel|copper|aluminium|aluminum) tariffs? (?:from|on) (canada|mexico|china|india)|(canada|mexico|china|india) (auto|steel|copper|aluminium|aluminum) tariffs?|tariffs? on (canadian|mexican|chinese|indian) (autos?|cars|steel|copper|aluminium|aluminum)(?: and auto parts)?)(?: from \d+(?:\.\d+)?(?:\s*%)?)?(?: to (\d+(?:\.\d+)?)\s*%)?(?: reigniting trade war| in trade war escalation)?$/)
    if(tariff){
     const origin=tariff[2]||tariff[3]||({canadian:'canada',mexican:'mexico',chinese:'china',indian:'india'})[tariff[5]]
     const product=(tariff[1]||tariff[4]||tariff[6]).replace(/^(?:autos|cars)$/,'auto').replace('aluminum','aluminium')
-    if(tariff[7]||!facts)action=['us tariff increase',day,origin,product,tariff[7]||''].join('|')
+    if((tariff[7]||!facts)&&!(!tariff[7]&&/(?:\d\s*%|\b(?:exempt\w*|revis\w*|suspend\w*|cancel\w*|retaliat\w*|delays?)\b)/i.test(s[3]||'')))action=['us tariff increase',day,origin,product,tariff[7]||''].join('|')
    }
    const policy=title.match(/^(us|eu|uk|india|china|canada|japan) (to )?(impose|lift) (\d+(?:\.\d+)?)\s*% tariffs? on (?:imports of )?(?:refined )?(copper|steel|aluminium|aluminum|gold|silver|oil)(?: imports)?(?: from (?:january|february|march|april|may|june|july|august|september|october|november|december) \d{1,2}(?: \d{4})?)?$/)
    if(policy)action=['policy',day,...policy.slice(1)].join('|')
@@ -160,6 +173,7 @@ export class LedgerEvents {
  }
  matches(a,b){
   if(a.action&&a.action===b.action&&(a.action.startsWith("filing|")||Math.abs(a.pub-b.pub)<=86400000))return true
+  if(a.action.startsWith('us tariff increase|')&&a.action.endsWith('|')&&b.action.startsWith(a.action))return true
   const samePath=a.path&&a.path===b.path
   if(a.stages!==b.stages||a.facts!==b.facts)return false
   if(a.action?.startsWith('award|')&&b.action?.startsWith('award|')&&a.action!==b.action)return false
@@ -187,6 +201,7 @@ export class LedgerEvents {
  buckets(a){
   const keys=['title:'+a.title]
   if(a.action)keys.push('agency:'+a.action)
+  if(a.action.startsWith('us tariff increase|')&&!a.action.endsWith('|'))keys.push('agency:'+a.action.slice(0,a.action.lastIndexOf('|')+1))
   if(a.path)keys.push('url:'+a.path)
   if(a.tokens.size>=3){
    const prefix='words:'+a.stages+'|'+a.facts+'|'
