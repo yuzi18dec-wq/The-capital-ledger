@@ -280,3 +280,43 @@ test('V12 major energy and chip route risks are distinct from speculation and pe
  assert.ok(!idx.find(row(3,good[0])))
  assert.ok(!idx.find(row(4,'US and Israel launch second wave of strikes on Iran')))
 })
+test('V12 supply disruption, financing risks and historical impact upgrades stay evidence based',()=>{
+ const cases=[
+  ['Petronet LNG invokes force majeure: Qatar supply uncertainty raises concerns',/spot prices/],
+  ['TotalEnergies inks pact to invest Rs 1,550 cr more in Adani Green Energy JV',/joint project/],
+  ['Sebi clears Rs 1,500-cr IPOs of Royal Chain, Shreejikrupa Project',/listing price/],
+  ['Cheaper RBI forex swaps help India Inc raise $33.9 bn',/hedging/],
+  ['US Treasury selloff drags India bonds to 2-month low',/yields/],
+  ['Adani commits $100 bn to AI data centres in expansion plan',/equipment orders/],
+  ['Cupid says FY27 revenue could exceed ₹880 crore guidance',/cash flow/]
+ ]
+ for(const [title,re] of cases){
+  assert.match(checkedBrief(title)[1],re,title)
+  const s=['Markets','Event | tier=2',title,'Summary: Original source text.','Market impact: Unclear.\nRisk: Unknown. Also reported by Mint https://www.livemint.com/test','BBC','https://www.bbc.com/story']
+  const row=presentEdition({stories:[s]},{}).stories[0]
+  assert.match(row[4],re,title);assert.match(row[4],/livemint/);assert.equal(row[3],s[3]);assert.match(s[4],/Unclear/)
+ }
+ assert.ok(editorial(cases[0][0]).main)
+ assert.ok(!editorial('Petronet LNG could invoke force majeure on Qatar supplies').main)
+ for(const t of ['Settlement Order in the matter of delay in intimation change by FPI QSF','DR Congo agrees one-month humanitarian ceasefire with rebel groups','How does India plan to tackle cyber threats and digital fraud? RBI Governor speaks'])assert.ok(!financial({title:t,tier:2}),t)
+})
+test('V12 repeated dispatches about a response do not repeat the original alert',()=>{
+ const feed=['US and Israel launch airstrikes against Iran as Trump reignites conflict','US and Israel launch airstrikes against Iran as Trump issues new threat','Iran fires missiles at Israel in retaliation to US-Israeli strikes','US and Israel launch strikes on Iran, Tehran responds with missiles','US and Israel launch joint attack on Iran, Tehran retaliates with missiles','US and Israel launch second wave of strikes on Iran']
+ const rows=feed.map((t,i)=>['Global','Report | event='+i+' | published='+now,t,'','','','https://www.bbc.com/story/'+i])
+ assert.deepEqual(new LedgerEvents().distinct(rows),[rows[0],rows[2],rows[5]])
+})
+test('V12 short clip and written report group in either order without masking later news',()=>{
+ const row=(id,t,media,at=now)=>['Global','Report | event='+id+' | published='+at,t,'','','','https://www.france24.com/en/'+(media?'video':'middle-east')+'/'+id]
+ const title='US and Israel launch strikes on Iran'
+ const clip=row('video',title,true,now+25*60000),full=row('text',title+', Tehran responds with missiles',false)
+ for(const rows of [[clip,full],[full,clip]])assert.deepEqual(new LedgerEvents([],true).distinct(rows),[full])
+ assert.ok(new LedgerEvents([full]).find(clip))
+ assert.ok(!new LedgerEvents([clip]).find(full))
+ for(const other of [row('late',title,true,now+4*3600000),row('change',title+' again after 24 hours',true),row('new',title,false)]){
+  assert.ok(!new LedgerEvents([full]).find(other))
+ }
+ for(const info of ['A second wave of attacks was reported.','The ministry reports a 10% reduction in output.']){
+  const copy=[...clip];copy[3]=info
+  assert.ok(!new LedgerEvents([full]).find(copy))
+ }
+})
