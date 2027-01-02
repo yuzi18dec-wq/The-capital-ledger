@@ -752,3 +752,15 @@ test('Expanded feed fixtures share the edition and dedupe path, keep explainers 
  const last=await (await api()).json()
  assert.equal(last.partial,true);assert.equal(last.asOf,iso(base));assert.equal(last.events.length,1)
 })
+test('Economic calendar is private and readable by signed-in viewers without exposing worker status',async()=>{
+ const {env,put,sql}=setup(),token='v.'+'a'.repeat(64)
+ sql.prepare('INSERT INTO ledger_users VALUES (?,?,?,?)').run('reader','reader',1,1)
+ sql.prepare('INSERT INTO ledger_sessions VALUES (?,?,?,?)').run(await hash('ledger-session-v1:'+token),'reader',1,base/1000+600)
+ await put('v10-status.json',{calendar:{thisweek:{at:iso(base),rows:economicEvents([release],base)}},review:[{private:true}]})
+ const endpoint='https://example.test/api/desk-sources'
+ assert.equal((await worker.fetch(new Request(endpoint),env,{})).status,401)
+ const response=await worker.fetch(new Request(endpoint,{headers:{cookie:'__Host-ledger_session='+token}}),env,{})
+ assert.equal(response.status,200)
+ const data=await response.json()
+ assert.equal(data.events.length,1);assert.ok(!data.review)
+})
