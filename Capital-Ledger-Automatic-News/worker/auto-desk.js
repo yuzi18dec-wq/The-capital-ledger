@@ -6,7 +6,7 @@ import {collectMarket} from './market.js';
 import {atomic,timedRead} from './storage.js';
 import {stageEdition,sendPush,read,readJSON,archiveRead,valid,meta} from './core.js';
 const PRIMARY=['nseindia.com','nseindia.in','bseindia.com','sebi.gov.in','rbi.org.in','federalreserve.gov','pib.gov.in','mospi.gov.in','sec.gov','treasury.gov','bls.gov','bea.gov','nsdl.co.in','icra.in','careratings.com','crisilratings.com','indiaratings.co.in','cci.gov.in','ibbi.gov.in','nclt.gov.in','mca.gov.in','dgft.gov.in','finmin.gov.in','adanienterprises.com','adani.com','ecb.europa.eu','imf.org','worldbank.org','bankofengland.co.uk','eia.gov'];
-const NEWS=['aljazeera.com','france24.com','theguardian.com','indiatoday.in','indianexpress.com','livemint.com','economictimes.indiatimes.com','business-standard.com','reuters.com','apnews.com','moneycontrol.com','cnbctv18.com','ndtvprofit.com','thehindubusinessline.com','financialexpress.com','ft.com','bloomberg.com','cnbc.com','wsj.com','bbc.com','bbc.co.uk','bbci.co.uk','asia.nikkei.com'];
+const NEWS=['investing.com','finshots.in','coindesk.com','aljazeera.com','france24.com','theguardian.com','indiatoday.in','indianexpress.com','livemint.com','economictimes.indiatimes.com','business-standard.com','reuters.com','apnews.com','moneycontrol.com','cnbctv18.com','ndtvprofit.com','thehindubusinessline.com','financialexpress.com','ft.com','bloomberg.com','cnbc.com','wsj.com','bbc.com','bbc.co.uk','bbci.co.uk','asia.nikkei.com'];
 const FEEDS=[['NSE announcements','https://nsearchives.nseindia.com/content/RSS/Online_announcements.xml'],['NSE financial results','https://nsearchives.nseindia.com/content/RSS/Financial_Results.xml'],['SEBI','https://www.sebi.gov.in/sebirss.xml'],['RBI press releases','https://rbi.org.in/pressreleases_rss.xml'],['RBI notifications','https://rbi.org.in/notifications_rss.xml'],['Federal Reserve','https://www.federalreserve.gov/feeds/press_all.xml'],['SEC','https://www.sec.gov/news/pressreleases.rss'],['ECB','https://www.ecb.europa.eu/rss/press.html']];
 const NEWS_FEEDS=[['Business Standard companies','https://www.business-standard.com/rss/companies-101.rss'],['ET industry','https://economictimes.indiatimes.com/industry/rssfeeds/13352306.cms'],['Economic Times','https://economictimes.indiatimes.com/rssfeedstopstories.cms'],['ET Markets','https://economictimes.indiatimes.com/markets/rssfeeds/1977021501.cms'],['Mint','https://www.livemint.com/rss/news'],['Mint Markets','https://www.livemint.com/rss/markets'],['Moneycontrol','https://www.moneycontrol.com/rss/business.xml'],['CNBC','https://www.cnbc.com/id/10001147/device/rss/rss.html'],['BBC Business','https://feeds.bbci.co.uk/news/business/rss.xml'],['ET Economy','https://economictimes.indiatimes.com/news/economy/rssfeeds/1373380680.cms'],['Mint Companies','https://www.livemint.com/rss/companies'],['CNBC World','https://www.cnbc.com/id/100727362/device/rss/rss.html'],['Financial Express','https://www.financialexpress.com/feed/'],['Business Standard','https://www.business-standard.com/rss/home_page_top_stories.rss']];
 const GROUPS=[['economictimes.indiatimes.com','livemint.com','business-standard.com','moneycontrol.com','thehindubusinessline.com'],['reuters.com','apnews.com','bbc.com','aljazeera.com','france24.com','theguardian.com','cnbc.com','asia.nikkei.com'],['indianexpress.com','cnbctv18.com','ndtvprofit.com','financialexpress.com','moneycontrol.com','business-standard.com']];
@@ -49,14 +49,14 @@ export function feedItems(raw,label,now,stats={}){
   }
   if(!title||!link){stats.invalidItems++;const reason=!title?'missingTitle':!rawLink?'missingLink':'invalidLink';stats[reason]=(stats[reason]||0)+1;continue;}
   const own=indianAuthority(domain(link,PRIMARY))
-  const local=own||['indiatoday.in','indianexpress.com','livemint.com','economictimes.indiatimes.com','business-standard.com','moneycontrol.com','financialexpress.com'].includes(host(link))
+  const local=own||['finshots.in','indiatoday.in','indianexpress.com','livemint.com','economictimes.indiatimes.com','business-standard.com','moneycontrol.com','financialexpress.com'].includes(host(link))
   const fields=['pubDate','dc:date','published','dcterms:issued','dc:issued','publicationDate','datePublished','dcterms:created','publishedDate'].map(k=>({kind:k,raw:xml(b,k)})).filter(x=>x.raw)
   const feedDays=own?[...new Set(fields.map(x=>calendar(x.raw)).filter(Boolean))]:[]
   const stamps=fields.map(x=>{const time=pubTime(x.raw);return {...x,time:Number.isFinite(time)||!local?time:localStamp(x.raw)}}).filter(x=>Number.isFinite(x.time));
   const times=stamps.map(x=>x.time);
   const conflict=times.length>1&&Math.max(...times)-Math.min(...times)>300000||feedDays.length>1||times.length>0&&feedDays.some(d=>d!==ist(Math.min(...times)));
   const time=times.length&&!conflict?Math.min(...times):null;
-  if(time!==null&&time<=now-RECOVERY){stats.outsideRecovery++;continue;}
+  if(time!==null&&time<=now-(label==='Finshots'?7*24*HOUR:RECOVERY)){stats.outsideRecovery++;continue;}
   if(conflict)stats.conflicts++
   else if(time===null&&feedDays.length===1)stats.dateOnly++
   rows.push({title,listing,url:link,time,modified:pubTime(xml(b,"updated")||xml(b,"dateModified")||""),feedDays,feedTimes:stamps,feedConflict:conflict,label,feed:true,feedDescription:description.slice(0,1500),feedAuthor:xml(b,'dc:creator')||xml(b,'name')});
@@ -152,7 +152,7 @@ export function articleInfo(html,host=''){
  const days=[],official=indianAuthority(host);
  let title='', dates=[], timestampEvidence=[], description='', author='', body='';
  const add=(kind,raw)=>{let time=pubTime(raw);
- if((official||['livemint.com','business-standard.com','economictimes.indiatimes.com','financialexpress.com','moneycontrol.com'].includes(host))&&!Number.isFinite(time))time=localStamp(raw);
+ if((official||['finshots.in','livemint.com','business-standard.com','economictimes.indiatimes.com','financialexpress.com','moneycontrol.com'].includes(host))&&!Number.isFinite(time))time=localStamp(raw);
  if(official&&!/modified|updated/i.test(kind)&&calendar(raw)){days.push(calendar(raw));timestampEvidence.push({kind,day:calendar(raw)})}
  if(Number.isFinite(time)){timestampEvidence.push({kind,raw:String(raw),time});if(!/modified|updated/i.test(kind))dates.push(time);}};
  const head=html.split(/<\/head>/i)[0];
@@ -228,12 +228,19 @@ const additions=[
  ['India Today Economy','https://www.indiatoday.in/rss/1206513'],
  ['Bank of England','https://www.bankofengland.co.uk/rss/news']
 ]
-export const feeds=[...FEEDS,['BSE announcements','https://www.bseindia.com/data/xml/announcements.xml'],...NEWS_FEEDS,...worldFeeds,...backups,...additions]
+const expansion=[
+ ['Investing.com Indicators','https://www.investing.com/rss/news_95.rss'],
+ ['Finshots','https://finshots.in/archive/rss/'],
+ ['CoinDesk','https://www.coindesk.com/arc/outboundfeeds/rss/'],
+ ['Investing.com Crypto','https://www.investing.com/rss/news_301.rss'],
+ ['Investing.com News','https://www.investing.com/rss/news.rss']
+]
+export const feeds=[...FEEDS,['BSE announcements','https://www.bseindia.com/data/xml/announcements.xml'],...NEWS_FEEDS,...expansion,...worldFeeds,...backups,...additions]
 // Probe new providers once on upgrade, then rotate every enabled source fairly.
 // Always advance past blocked feeds. Never issue duplicate requests within a tick.
 export function feedPlan(cursor,health,now,lastChecked){
  const active=([name])=>!(health[name]?.retryAt>now)
- const upgrades=[...worldFeeds,...backups,...additions]
+ const upgrades=[...worldFeeds,...backups,...additions,...expansion]
  const group=lastChecked?upgrades.filter(f=>active(f)&&!health[f[0]]&&!lastChecked[f[0]]).slice(0,3):[]
  const skipped=[],recentProbes=[]
  const rotationMs=Math.floor(feeds.filter(active).length/4)*300000
@@ -296,7 +303,7 @@ function displayRule(a){
 }
 function makeStory(a,now,confirm,route){
  const global=route?.global
- const rule=global?['Global',route.reason]:displayRule(a), d=a.releaseDay||ist(a.time)
+ const rule=route?.crypto?['Markets','Digital assets']:global?['Global',route.reason]:displayRule(a), d=a.releaseDay||ist(a.time)
  const basis=a.listing?'NSE RSS item · exchange listing only':a.pageMatched?'Publisher page':a.label==='NSE filing'?'Exchange metadata':'Publisher feed'
  const label=['','Primary source','Trusted publisher reporting','Corroborated reporting'][a.tier]
  const time=a.releaseDay?d+' (time undisclosed)':iso(a.time)
@@ -309,7 +316,7 @@ function makeStory(a,now,confirm,route){
  const modified=Math.max(a.modified||0,...(a.timestampEvidence||[]).filter(x=>/modified|updated/i.test(x.kind)&&Number.isFinite(x.time)).map(x=>x.time))
  if(a.time&&modified>=a.time&&modified<=now)fields.push('modified='+modified)
  fields.push('importance='+importance,'placement='+(placement.main?'dashboard':placement.routine?'routine':'archive'))
- const industry=sector(title);if(industry)fields.push('sector='+industry)
+ const industry=route?.crypto?'Digital assets':sector(title);if(industry)fields.push('sector='+industry)
  if(a.company)fields.push('company='+clean(a.company).replace(/[|=]/g,' ').slice(0,80))
  return [rule[0],fields.join(' | '),title,summary,impact+(confirm?' Independent report '+confirm.url:''),label+' · '+host(a.url)+' · '+dateTag(d)+' · '+basis+' · '+time,a.url]
 }
@@ -446,6 +453,65 @@ export async function bse11(response,now,stats,cache={},cursor=null){
   return finish()
  }finally{await reader.cancel()}
 }
+// Only the schedule is sourced here. Neither forecasts nor previous readings
+// are releases. Reject undated/local times instead of guessing their timezone.
+export function economicEvents(data,now){
+ if(!Array.isArray(data)||!data.length||data.length>1500)throw Error('Invalid calendar')
+ const map=new Map()
+ let valid=0
+ const field=v=>typeof v==='number'&&Number.isFinite(v)?String(v):typeof v==='string'&&v.length<=40?clean(v):''
+ for(const x of data){
+  if(!x||typeof x.title!=='string'||typeof x.date!=='string'||!/^[A-Z]{3}$/.test(x.country)||!['High','Medium','Low','Holiday','Non-Economic'].includes(x.impact))continue
+  const time=pubTime(x.date),title=clean(x.title).slice(0,160)
+  if(!title||!Number.isFinite(time)||time<now-7*24*HOUR||time>now+14*24*HOUR)continue
+  valid++
+  if(!['High','Medium'].includes(x.impact)&&!(x.country==='INR'&&x.impact==='Low'))continue
+  const id=[time,x.country,title.toLowerCase()].join('|')
+  map.set(id,{at:iso(time),currency:x.country,title,impact:x.impact,forecast:field(x.forecast),previous:field(x.previous)})
+ }
+ if(!valid)throw Error('Invalid calendar')
+ return [...map.values()].sort((a,b)=>a.at.localeCompare(b.at)).slice(0,220)
+}
+async function calendarSnapshot(old,now,budget){
+ const snapshot={...old,checked:iso(now),errors:[]}
+ const weekStart=new Date(now-5*HOUR).getUTCDay()
+ const weeks=weekStart>=5?['thisweek','nextweek']:['thisweek']
+ // Rotate into the new week using a full replacement on success. On a
+ // partial failure preserve only dated events from the failed interval.
+ for(const week of weeks){
+  try{
+   if(budget.remaining<2||Date.now()>=budget.deadline)throw Error('Resource budget exhausted')
+   const rows=await bounded(budget,8000,async signal=>{
+    budget.remaining--
+    const response=await fetch('https://nfs.faireconomy.media/ff_calendar_'+week+'.json',{redirect:'error',signal,headers:{Accept:'application/json'}})
+    if(!response.ok){await response.body?.cancel();throw Error('HTTP '+response.status)}
+    return economicEvents(JSON.parse(await limitedText(response,350000)),now)
+   })
+   snapshot[week]={at:iso(now),rows}
+  }catch(e){
+   snapshot.errors.push(week+' '+(e.message==='Invalid calendar'?e.message:reason(e)))
+  }
+ }
+ // Keep next week's cached export until a successful Sunday refresh.
+ if(weeks.length===1&&snapshot.thisweek?.at===snapshot.checked)delete snapshot.nextweek
+ for(const week of ['thisweek','nextweek']){
+  const part=snapshot[week]
+  if(!part)continue
+  if(Date.parse(part.at)<now-48*HOUR)delete snapshot[week]
+ }
+ return snapshot
+}
+export function readingList(rows,now){
+ const links=new Map()
+ for(const a of rows){
+  if(!a.feed||publisher(a.url)!=='finshots.in'||!/^https:\/\/(?:www\.)?finshots\.in\/archive\/[^/?#]+\/?(?:\?|$)/i.test(a.url)||
+    !a.time||a.time>now||now-a.time>=7*24*HOUR||a.feedConflict||editorial(a.title,2).removed)continue
+  const text=a.title+' '+a.feedDescription.slice(0,420)
+  if(!/\b(?:markets?|invest\w*|funds?|share\w*|bank\w*|economic\w*|economy|finance|financial|tax\w*|inflation|gdp|trade|policy|profits?|revenue|business|companies|debt|bonds?|capital|stocks?|rupee|dollar|loans?|costs?|prices?|tariffs?|exports?|imports?|commodities|rates?|industr\w*|growth|money|wealth|crypto\w*|budget|rbi|sebi|ipo)\b/i.test(text))continue
+  links.set(a.url,{url:a.url,title:a.title.slice(0,220),at:iso(a.time)})
+ }
+ return [...links.values()].sort((a,b)=>b.at.localeCompare(a.at)).slice(0,5)
+}
 async function fetchFeed([label,u],budget,now,cache,cursor,signal){
  const {response,url:final}=await fetchSafe(u,budget,signal)
  if(label==='BSE announcements'){
@@ -459,7 +525,17 @@ async function fetchFeed([label,u],budget,now,cache,cursor,signal){
  const built=pubTime(xml(raw,'lastBuildDate'))
  if(domain(final,NEWS)&&built<now-7*24*HOUR)throw Error('Stale RSS')
  const stats={name:label,http:response.status,at:iso(now),url:final,build:Number.isFinite(built)?iso(built):null}
- const rows=feedItems(raw,label,now,stats)
+ let rows=feedItems(raw,label,now,stats)
+ if(expansion.some(([name])=>name===label)){
+  rows=rows.filter(a=>{
+   if(publisher(a.url)!==publisher(final)){stats.offDomain=(stats.offDomain||0)+1;return false}
+   a.title=a.title.replace(/\s+(?:By|[-|])\s+(?:Investing\.com|CoinDesk|Finshots)$/i,'')
+   if(/\b(?:advertorial|sponsored|partner content|paid post|press release|promoted content|airdrop|presale)\b/i.test(a.title+' '+a.feedAuthor+' '+a.feedDescription.slice(0,90))||/\/(?:sponsored|press-releases?|brand-studio|partner-content)\//i.test(a.url)){
+    stats.promotional=(stats.promotional||0)+1;return false
+   }
+   return true
+  })
+ }
  if(!stats.rawItems&&/<(?:item|entry)\b/i.test(raw))throw Error('Malformed XML')
  if(stats.rawItems&&stats.rawItems===stats.invalidItems)throw Error('No valid feed links')
  for(const a of rows)a.feed=publisher(final)===publisher(a.url)
@@ -568,6 +644,8 @@ async function cycle(env,ctx,now,expires){
   extraPlan(now,health,prev?.coverage?.lastChecked,!!bse.after):
   feedPlan(state?.cursor||0,health,now,prev?.coverage?.lastChecked)
  status.rotation={selected:group.map(f=>f[0]),skipped}
+ status.calendar=prev?.calendar
+ status.reading=(prev?.reading||[]).filter(x=>Date.parse(x.at)>now-7*24*HOUR)
  const incoming=[]
  const jobs=await Promise.allSettled(group.map(f=>bounded(budget,12000,signal=>fetchFeed(f,budget,now,cache,cursor,signal))))
  for(const [i,r] of jobs.entries()){
@@ -581,6 +659,10 @@ async function cycle(env,ctx,now,expires){
     status.bse={at:iso(now),pending:!!bse.after,resumed:!!r.value.stats.resumed,parsed:r.value.stats.rawItems}
    }
    if(r.value.stats.partial)status.errors.push(name+' partial scan · '+r.value.stats.partial)
+   if(name==='Finshots'){
+    status.reading=readingList(r.value.rows,now)
+    r.value.rows=r.value.rows.filter(a=>!a.time||now-a.time<RECOVERY)
+   }
    delete health[name];status.sources.push(r.value.stats);incoming.push(...r.value.rows)
   }
  }
@@ -602,6 +684,11 @@ async function cycle(env,ctx,now,expires){
   const ok=typeof result==='number'?result>0:typeof result==='string'&&/^\d{4}-\d\d-\d\d/.test(result)
   status.market[kind]={at:iso(now),result,ok,previousClose:data.previousClose,asOf:data.sessionDate||data.previousClose?.asOf||(['indices','flows'].includes(kind)&&ok?result:null),results:data.results,lastGood:ok?iso(now):status.market[kind]?.lastGood}
   if(!ok&&!data.previousClose||data.results?.failed||data.results==='Import failed')status.errors.push('Check exchange '+kind)
+ }
+ if(!extra&&env.V10_EXECUTOR==='worker'&&budget.remaining>=3&&Date.now()<budget.deadline&&
+    !(Date.parse(status.calendar?.checked)>now-HOUR)){
+  status.calendar=await calendarSnapshot(status.calendar,now,budget)
+  for(const error of status.calendar.errors)status.errors.push('Economic calendar '+error)
  }
  const all=mergeQueue(pending,incoming,now,status,cache)
  const placements=new Map()
@@ -744,7 +831,11 @@ async function cycle(env,ctx,now,expires){
  status.networkWindowUsedMs=Date.now()-(Number(expires)-240000)
  if(Date.now()>=budget.deadline)status.errors.push('Network deadline reached · unfinished work retained')
  status.coverage={total:feeds.length,lastChecked:{...prev?.coverage?.lastChecked}}
- for(const s of status.sources)status.coverage.lastChecked[s.name]=s.at
+ status.coverage.details={...prev?.coverage?.details}
+ for(const s of status.sources){
+  status.coverage.lastChecked[s.name]=s.at
+  if(expansion.some(([name])=>name===s.name))status.coverage.details[s.name]=s
+ }
  status.coverage.alternatives=backups.map(([name],i)=>({
   source:i?'Financial Express':'Moneycontrol',alternative:name,at:status.coverage.lastChecked[name]||null,
   available:!health[name]&&Date.parse(status.coverage.lastChecked[name])>now-HOUR
