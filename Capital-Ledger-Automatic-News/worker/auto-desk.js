@@ -795,6 +795,12 @@ async function cycle(env,ctx,now,expires){
    const key=newsKey(s[2],d);titles.add(key);if(newest.size<1600)newest.add(key)
    links.add(s[6]+'|'+d+'|'+norm(s[2]))
   }
+  // Prefer a written source over the publisher's shorter video recap
+  // even when the video carries a newer RSS timestamp. Keep rank otherwise.
+  if(eligible.some(x=>/\/video/i.test(x.a.url))){
+   const clips=new LedgerEvents().recapRows(eligible.map(x=>x.s))
+   eligible.sort((a,b)=>Number(clips.has(a.s))-Number(clips.has(b.s)))
+  }
   let published
   const fresh=[],accepted=[],clusters=new Map()
   for(const {a,s} of eligible){
