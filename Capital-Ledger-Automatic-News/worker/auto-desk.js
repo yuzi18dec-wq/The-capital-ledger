@@ -6,7 +6,7 @@ import {collectMarket} from './market.js';
 import {atomic,timedRead} from './storage.js';
 import {stageEdition,sendPush,read,readJSON,archiveRead,valid,meta} from './core.js';
 const PRIMARY=['nseindia.com','nseindia.in','bseindia.com','sebi.gov.in','rbi.org.in','federalreserve.gov','pib.gov.in','mospi.gov.in','sec.gov','treasury.gov','bls.gov','bea.gov','nsdl.co.in','icra.in','careratings.com','crisilratings.com','indiaratings.co.in','cci.gov.in','ibbi.gov.in','nclt.gov.in','mca.gov.in','dgft.gov.in','finmin.gov.in','adanienterprises.com','adani.com','ecb.europa.eu','imf.org','worldbank.org','bankofengland.co.uk','eia.gov'];
-const NEWS=['investing.com','finshots.in','coindesk.com','aljazeera.com','france24.com','theguardian.com','indiatoday.in','indianexpress.com','livemint.com','economictimes.indiatimes.com','business-standard.com','reuters.com','apnews.com','moneycontrol.com','cnbctv18.com','ndtvprofit.com','thehindubusinessline.com','financialexpress.com','ft.com','bloomberg.com','cnbc.com','wsj.com','bbc.com','bbc.co.uk','bbci.co.uk','asia.nikkei.com'];
+const NEWS=['decrypt.co','investing.com','finshots.in','coindesk.com','aljazeera.com','france24.com','theguardian.com','indiatoday.in','indianexpress.com','livemint.com','economictimes.indiatimes.com','business-standard.com','reuters.com','apnews.com','moneycontrol.com','cnbctv18.com','ndtvprofit.com','thehindubusinessline.com','financialexpress.com','ft.com','bloomberg.com','cnbc.com','wsj.com','bbc.com','bbc.co.uk','bbci.co.uk','asia.nikkei.com'];
 const FEEDS=[['NSE announcements','https://nsearchives.nseindia.com/content/RSS/Online_announcements.xml'],['NSE financial results','https://nsearchives.nseindia.com/content/RSS/Financial_Results.xml'],['SEBI','https://www.sebi.gov.in/sebirss.xml'],['RBI press releases','https://rbi.org.in/pressreleases_rss.xml'],['RBI notifications','https://rbi.org.in/notifications_rss.xml'],['Federal Reserve','https://www.federalreserve.gov/feeds/press_all.xml'],['SEC','https://www.sec.gov/news/pressreleases.rss'],['ECB','https://www.ecb.europa.eu/rss/press.html']];
 const NEWS_FEEDS=[['Business Standard companies','https://www.business-standard.com/rss/companies-101.rss'],['ET industry','https://economictimes.indiatimes.com/industry/rssfeeds/13352306.cms'],['Economic Times','https://economictimes.indiatimes.com/rssfeedstopstories.cms'],['ET Markets','https://economictimes.indiatimes.com/markets/rssfeeds/1977021501.cms'],['Mint','https://www.livemint.com/rss/news'],['Mint Markets','https://www.livemint.com/rss/markets'],['Moneycontrol','https://www.moneycontrol.com/rss/business.xml'],['CNBC','https://www.cnbc.com/id/10001147/device/rss/rss.html'],['BBC Business','https://feeds.bbci.co.uk/news/business/rss.xml'],['ET Economy','https://economictimes.indiatimes.com/news/economy/rssfeeds/1373380680.cms'],['Mint Companies','https://www.livemint.com/rss/companies'],['CNBC World','https://www.cnbc.com/id/100727362/device/rss/rss.html'],['Financial Express','https://www.financialexpress.com/feed/'],['Business Standard','https://www.business-standard.com/rss/home_page_top_stories.rss']];
 const GROUPS=[['economictimes.indiatimes.com','livemint.com','business-standard.com','moneycontrol.com','thehindubusinessline.com'],['reuters.com','apnews.com','bbc.com','aljazeera.com','france24.com','theguardian.com','cnbc.com','asia.nikkei.com'],['indianexpress.com','cnbctv18.com','ndtvprofit.com','financialexpress.com','moneycontrol.com','business-standard.com']];
@@ -233,7 +233,8 @@ const expansion=[
  ['Finshots','https://finshots.in/archive/rss/'],
  ['CoinDesk','https://www.coindesk.com/arc/outboundfeeds/rss/'],
  ['Investing.com Crypto','https://www.investing.com/rss/news_301.rss'],
- ['Investing.com News','https://www.investing.com/rss/news.rss']
+ ['Investing.com News','https://www.investing.com/rss/news.rss'],
+ ['Decrypt','https://decrypt.co/feed']
 ]
 export const feeds=[...FEEDS,['BSE announcements','https://www.bseindia.com/data/xml/announcements.xml'],...NEWS_FEEDS,...expansion,...worldFeeds,...backups,...additions]
 // Probe new providers once on upgrade, then rotate every enabled source fairly.
@@ -472,32 +473,64 @@ export function economicEvents(data,now){
  if(!valid)throw Error('Invalid calendar')
  return [...map.values()].sort((a,b)=>a.at.localeCompare(b.at)).slice(0,220)
 }
-async function calendarSnapshot(old,now,budget){
- const snapshot={...old,checked:iso(now),errors:[]}
- const weekStart=new Date(now-5*HOUR).getUTCDay()
- const weeks=weekStart>=5?['thisweek','nextweek']:['thisweek']
- // Rotate into the new week using a full replacement on success. On a
- // partial failure preserve only dated events from the failed interval.
- for(const week of weeks){
-  try{
-   if(budget.remaining<2||Date.now()>=budget.deadline)throw Error('Resource budget exhausted')
-   const rows=await bounded(budget,8000,async signal=>{
-    budget.remaining--
-    const response=await fetch('https://nfs.faireconomy.media/ff_calendar_'+week+'.json',{redirect:'error',signal,headers:{Accept:'application/json'}})
-    if(!response.ok){await response.body?.cancel();throw Error('HTTP '+response.status)}
-    return economicEvents(JSON.parse(await limitedText(response,350000)),now)
-   })
-   snapshot[week]={at:iso(now),rows}
-  }catch(e){
-   snapshot.errors.push(week+' '+(e.message==='Invalid calendar'?e.message:reason(e)))
+// Official calendars publish UTC or explicitly named Eastern wall times.
+// Validate the conversion on the release date, including daylight saving time.
+const eastern=new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',hour:'2-digit',hourCycle:'h23',minute:'2-digit'})
+export function officialSchedule(body,source,now){
+ if(!/^BEGIN:VCALENDAR/im.test(body)||!/^END:VCALENDAR/im.test(body))throw Error('Invalid calendar')
+ const rows=new Map()
+ for(const m of body.replace(/\r?\n[ \t]/g,'').matchAll(/BEGIN:VEVENT\b([\s\S]*?)END:VEVENT/gi)){
+  const block=m[1]
+  if(/^STATUS:CANCELLED/im.test(block))continue
+  const title=clean(block.match(/^SUMMARY(?:;[^:\r\n]+)?:(.+)$/im)?.[1]?.replace(/\\([,;])/g,'$1')).slice(0,210)
+  const start=block.match(/^DTSTART([^:\r\n]*):(\d{4})(\d\d)(\d\d)T(\d\d)(\d\d)(\d\d)(Z?)\s*$/im)
+  if(!title||!start)continue
+  const [,attrs,y,mo,d,h,mi,ss,z]=start
+  const stamp=pubTime(y+'-'+mo+'-'+d+'T'+h+':'+mi+':'+ss+'Z')
+  if(!(stamp>=now-2*24*HOUR&&stamp<=now+46*24*HOUR))continue
+  let t=stamp
+  if(!z){
+   if(!/;TZID="?(?:America\/New_York|US\/Eastern|Eastern Standard Time)"?(?:;|$)/i.test(attrs))continue
+   const options=[stamp+4*HOUR,stamp+5*HOUR].filter(x=>eastern.format(x)===h+':'+mi)
+   if(options.length!==1)continue
+   t=options[0]
   }
+  if(t<now-24*HOUR||t>now+45*24*HOUR)continue
+  rows.set(t+'|'+title.toLowerCase(),{title,at:iso(t),source,currency:'USD'})
  }
- // Keep next week's cached export until a successful Sunday refresh.
- if(weeks.length===1&&snapshot.thisweek?.at===snapshot.checked)delete snapshot.nextweek
- for(const week of ['thisweek','nextweek']){
-  const part=snapshot[week]
-  if(!part)continue
-  if(Date.parse(part.at)<now-48*HOUR)delete snapshot[week]
+ if(!rows.size)throw Error('Invalid calendar')
+ return [...rows.values()].sort((a,b)=>a.at.localeCompare(b.at)).slice(0,100)
+}
+const calendars={
+ BLS:'https://www.bls.gov/schedule/news_release/bls.ics',
+ BEA:'https://www.bea.gov/news/schedule/ics/online-calendar-subscription.ics',
+ thisweek:'https://nfs.faireconomy.media/ff_calendar_thisweek.json'
+}
+async function calendarSnapshot(old,now,budget){
+ const snapshot={...old,checked:iso(now),errors:[],checks:{...old?.checks}}
+ delete snapshot.nextweek
+ // Add official exports without re-requesting an already throttled provider.
+ if(!old?.checks&&old?.checked)snapshot.checks.thisweek={at:old.checked,error:old.errors?.find(v=>v.startsWith('thisweek '))}
+ for(const [source,url] of Object.entries(calendars)){
+  const check=snapshot.checks[source],official=source!=='thisweek'
+  if(!(Date.parse(check?.at)>now-(official?6:1)*HOUR)){
+   if(budget.remaining<2||Date.now()>=budget.deadline){snapshot.errors.push(source+' delayed');continue}
+   try{
+    const rows=await bounded(budget,8000,async signal=>{
+     budget.remaining--
+     const response=await fetch(url,{redirect:'error',signal,headers:{Accept:official?'text/calendar, text/plain':'application/json'}})
+     if(!response.ok){await response.body?.cancel();throw Error('HTTP '+response.status)}
+     const body=await limitedText(response,600000)
+     return official?officialSchedule(body,source,now):economicEvents(JSON.parse(body),now)
+    })
+    snapshot[source]={at:iso(now),rows}
+    snapshot.checks[source]={at:iso(now)}
+   }catch(e){
+    snapshot.checks[source]={at:iso(now),error:source+' '+(e.message==='Invalid calendar'?e.message:reason(e))}
+   }
+  }
+  if(snapshot.checks[source]?.error)snapshot.errors.push(snapshot.checks[source].error)
+  if(Date.parse(snapshot[source]?.at)<now-48*HOUR)delete snapshot[source]
  }
  return snapshot
 }
@@ -686,7 +719,7 @@ async function cycle(env,ctx,now,expires){
   if(!ok&&!data.previousClose||data.results?.failed||data.results==='Import failed')status.errors.push('Check exchange '+kind)
  }
  if(!extra&&env.V10_EXECUTOR==='worker'&&budget.remaining>=3&&Date.now()<budget.deadline&&
-    !(Date.parse(status.calendar?.checked)>now-HOUR)){
+    (!status.calendar?.checks||!(Date.parse(status.calendar?.checked)>now-HOUR))){
   status.calendar=await calendarSnapshot(status.calendar,now,budget)
   for(const error of status.calendar.errors)status.errors.push('Economic calendar '+error)
  }
