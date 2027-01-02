@@ -256,3 +256,27 @@ test('Reading horizon distinguishes market noise, forecasts and lasting developm
  assert.equal(note('India GDP grows 6%').series,'India GDP')
  assert.match(note('RBI holds repo rate steady').challenge,/borrowers/)
 })
+test('V12 generic vehicle tariff follow-ups yield to an explicit rate, never a new change',()=>{
+ const story=(id,title,summary='')=>['Global','News | published='+now+' | event='+id,title,summary,'','','https://www.bbc.com/'+id]
+ const short=story(1,'Trump escalates trade war with Canada over vehicle tariffs')
+ const comment=story(2,'Trump raises Canada car tariffs: Why it’s a major escalation of trade war')
+ const priced=story(3,'Trump boosts auto tariffs from Canada to 35%')
+ const revision=story(4,'US hikes Canada auto tariffs to 40%')
+ const explicit=story(5,short[2],'Canada retaliates with a 15% duty on agricultural imports.')
+ const delivered=new LedgerEvents([priced],true)
+ assert.ok(delivered.find(short));assert.ok(delivered.find(comment))
+ assert.ok(!delivered.find(revision));assert.ok(!delivered.find(explicit))
+ assert.deepEqual(new LedgerEvents([],true).distinct([short,priced,comment,revision]),[priced,revision])
+ assert.ok(!new LedgerEvents([short],true).find(priced))
+})
+test('V12 major energy and chip route risks are distinct from speculation and personal guidance',()=>{
+ const good=['Iran fires missiles at Israel in retaliation to US-Israeli strikes','US and Israel launch strikes on Iran, Tehran responds with missiles','China launches missile strikes on Taiwan','Trump says the U.S. has launched airstrikes against Iran']
+ for(const t of good)assert.ok(editorial(t).global&&editorial(t).main,t)
+ assert.match(checkedBrief(good[0])[1],/tanker traffic/)
+ for(const t of ['US may launch airstrikes on Iran','US will launch attacks on Iran','Israel denies plans to launch strikes on Iran','Russia, Ukraine accuse each other of violations as fragile New Year ceasefire ends','US immigration rules from January 2027: Higher Green Card investment, social media checks & new forms among key changes','Aslef members to vote on 18% pay rise for GWR train drivers in ‘buyout’ deal'])assert.ok(!financial({title:t,tier:2}),t)
+ const row=(id,t)=>['Global','Report | event='+id+' | published='+now,t,'','','','https://www.bbc.com/story/'+id]
+ const idx=new LedgerEvents([row(1,'US and Israel launch airstrikes against Iran as Trump reignites conflict')])
+ assert.ok(idx.find(row(2,'US-Israel launch joint strikes on Iran')))
+ assert.ok(!idx.find(row(3,good[0])))
+ assert.ok(!idx.find(row(4,'US and Israel launch second wave of strikes on Iran')))
+})
