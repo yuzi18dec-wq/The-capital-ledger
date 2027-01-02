@@ -17,7 +17,11 @@ export function directory(u){
 // Extract only publisher sentences. Preserve amounts, attribution and qualifications.
 const normal=s=>s.toLowerCase().replace(/[^\p{L}\p{N}%₹$]+/gu,' ').trim()
 function excerpt(raw,title){
- const text=raw.replace(/^(?:Summary:\s*)?Headline only\. No further details were provided\.$/i,'').replace(/\b(Ltd|Limited)has\b/gi,'$1 has').split(/\s*\|\s*SUBJECT\s*:/i)[0].replace(/&#(?:8377|x20b9);/gi,'₹').replace(/&(?:rsquo|lsquo);/gi,"'").replace(/&(?:ldquo|rdquo);/gi,'"').replace(/&(?:nbsp|#160);/gi,' ').replace(/\s+/g,' ').trim()
+ // Publisher widgets can join unrelated navigation and a live blog in
+ // one sentence. Only use text before the widget when it ends cleanly.
+ const fragments=raw.split(/\b(?:sign up for (?:the|our|a) |subscribe to (?:our|the) |get (?:our|the) (?:daily |free )?newsletter|continue reading on )/i)
+ if(fragments.length>1&&!/[.!?]["”’]?\s*$/.test(fragments[0]))return ''
+ const text=fragments[0].replace(/^(?:Summary:\s*)?Headline only\. No further details were provided\.$/i,'').replace(/\b(Ltd|Limited)has\b/gi,'$1 has').split(/\s*\|\s*SUBJECT\s*:/i)[0].replace(/&#(?:8377|x20b9);/gi,'₹').replace(/&(?:rsquo|lsquo);/gi,"'").replace(/&(?:ldquo|rdquo);/gi,'"').replace(/&(?:nbsp|#160);/gi,' ').replace(/\s+/g,' ').trim()
  if(!text||/\|SUBJECT:|https?:\/\/|<[^>]+>|\b[A-Z]{5}\d{4}[A-Z]\b/i.test(text))return ''
  const parts=text.split(/(?<!\b(?:Dr|Mr|Mrs|Ms|Prof|Ltd|Inc|Rs|[A-Z])\.)(?<!\b[A-Z]\.[A-Z]\.)(?<=[.!?])\s+(?=[A-Z0-9"“₹$])/)
  const out=[]
@@ -165,6 +169,17 @@ export function brief(title,...details){
  if(!summary&&filing&&/^press release$/i.test(subject))summary='The company issued a press release. The feed did not include its contents.'
  if(!summary)summary=moveSummary(title)
  if(!summary&&!filing&&!/[?]/.test(title)&&/\b(?:repo rate|inflation|bond yields?|gdp|rupee|pmi|payrolls|forex reserves)\b/i.test(title)&&/\d|\b(?:unchanged|cut|cuts|raises|eases|falls|rises)\b/i.test(title))summary=title
+ if(!summary&&filing&&subject.length<=340&&/\b(?:commenced commercial production|secured an order|commissioned|signed a contract)\b/i.test(subject)){
+  const who=issuer.replace(/\s*\(\d+\)$/,'')
+  const fact=subject.replace(/^we (?:are pleased|wish) to inform you that /i,'')
+   .replace(/^the company has /i,who+' has ').replace(/\bsuccessfully /i,'')
+   .replace(/with effect from today i\.?e\.?\s*/i,'on ')
+  summary=fact
+ }
+ if(!summary&&filing&&/^intimation of (?:the )?effective and appointed date of .*demerger/i.test(subject)){
+  const business=subject.match(/in respect of the demerger of (.{3,90})[.]?$/i)
+  if(business)summary=issuer.replace(/\s*\(\d+\)$/,'')+' reported the effective dates for separating its '+business[1].replace(/[.]$/,'')+'.'
+ }
  // A filing subject may contain the full decision even when its body is absent.
  if(!summary&&filing&&subject.length>=45&&subject.length<=340&&/\b(?:allotted|approved|issued|entered into|received|scheduled|proposed|acquired|resigned|declared|completed|awarded)\b/i.test(subject)){
   const fact=subject.replace(/\b(Ltd|Limited)has\b/gi,'$1 has').replace(/^.{1,125}? has informed (?:the )?(?:BSE|NSE|exchange) that /i,'')
@@ -223,6 +238,11 @@ export function presentEdition(data,cache={}){
   if(s[3].startsWith('Summary: Headline only')&&moveSummary(s[2])){
    const [summary,impact]=checkedBrief(s[2])
    s=[...s.slice(0,3),summary,s[4].includes('Large companies have more influence')?impact+(s[4].match(/ (?:Independent report|Also reported by) .+$/)?.[0]||''):s[4],...s.slice(5)]
+  }
+  if(/sign up for (?:the|our|a) |subscribe to (?:our|the) |get (?:our|the) (?:daily |free )?newsletter|continue reading on /i.test(s[3])||
+    /^Summary: The company filed /.test(s[3])&&/\b(?:commenced commercial production|secured an order|commissioned|signed a contract|effective and appointed date)\b/i.test(s[2])){
+   const [summary]=checkedBrief(s[2],/^Summary: The company filed /.test(s[3])?'':s[3].replace(/^Summary: /,''))
+   s=[...s.slice(0,3),summary,...s.slice(4)]
   }
   if(s[4].includes('\nRisk: ')){
    if(/^Market impact: Unclear/.test(s[4])&&/\b(?:force majeure|joint venture|jv|data cent(?:er|re)s?|nuclear energy|swaps?|selloff|ipos?|guidance)\b/i.test(s[2])){
@@ -503,7 +523,11 @@ export function moveSummary(t){
 // A comparison is a source claim, never a consensus inferred from coverage frequency.
 export function readingNote(s,route={}){
  const title=String(s[2]||''),raw=String(s[3]||'').replace(/^Summary:\s*/i,'').trim()
- const summary=/^(?:Headline only|Publisher (?:page|feed) ·|The company filed |No further details|The company reported a new order\. The feed gives no order value)/i.test(raw)||!raw||raw.replace(/[. ]+$/,'')===title.replace(/[. ]+$/,'')?'':raw
+ let summary=/^(?:Headline only|Publisher (?:page|feed) ·|The company filed |No further details|The company reported a new order\. The feed gives no order value)/i.test(raw)||!raw||raw.replace(/[. ]+$/,'')===title.replace(/[. ]+$/,'')?'':raw
+ if(!summary){
+  const reserves=title.match(/^India['’]s forex reserves (rise|fall) to (\$[\d,.]+ (?:billion|million|trillion))$/i)
+  if(reserves)summary='India’s foreign exchange reserves '+(reserves[1].toLowerCase()==='rise'?'rose':'fell')+' to '+reserves[2]+'. The headline gives no breakdown of the change.'
+ }
  const sourceText=title+'\n'+summary
  const pair=String(s[4]||'').split(/\s+(?:Independent report|Also reported by) https:\/\//)[0].split(/\nRisk:\s*/)
  const url=link=>{try{const u=new URL(link);if(u.protocol==='https:'&&!u.username&&!u.password)return u}catch{}}
