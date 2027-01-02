@@ -560,6 +560,7 @@ async function fetchFeed([label,u],budget,now,cache,cursor,signal){
  const stats={name:label,http:response.status,at:iso(now),url:final,build:Number.isFinite(built)?iso(built):null}
  let rows=feedItems(raw,label,now,stats)
  if(expansion.some(([name])=>name===label)){
+  stats.needsPageTime=rows.filter(a=>!Number.isFinite(a.time)).length
   rows=rows.filter(a=>{
    if(publisher(a.url)!==publisher(final)){stats.offDomain=(stats.offDomain||0)+1;return false}
    a.title=a.title.replace(/\s+(?:By|[-|])\s+(?:Investing\.com|CoinDesk|Finshots)$/i,'')
@@ -740,7 +741,14 @@ async function cycle(env,ctx,now,expires){
   placements.set(a,route)
   if(a.retryAt>now){next.push(a);continue}
   const decision=assess(a,now)
-  if(decision==='Missing date'&&!a.listing){pages.push(a);continue}
+  // Trusted RSS keeps the publisher headline on page inspection. Skip
+  // fetching undated material already excluded by that same headline.
+  if(decision==='Missing date'&&!a.listing){
+   if(a.tier===2&&expansion.some(([name])=>name===a.label)&&!financial(a,route)){
+    bump(status.rejections,'Off topic');remember(a,WINDOW);continue
+   }
+   pages.push(a);continue
+  }
   status.attempts++
   if(decision==='ready')ready.push(a)
   else reject(a,decision)
@@ -759,7 +767,11 @@ async function cycle(env,ctx,now,expires){
   try{
    const result=await bounded(budget,12000,signal=>inspect(a,budget,now,signal))
    const why=assess(result,now)
-   if(why!=='ready'||isPrivate(result)){reject(a,why==='ready'?'Sensitive record':why);return}
+   if(why!=='ready'||isPrivate(result)){
+    reject(a,why==='ready'?'Sensitive record':why)
+    if(a.tier===2&&why==='Outside rolling window'&&Number.isFinite(result.time)&&result.time<now-WINDOW&&expansion.some(([name])=>name===a.label))remember(a,12*HOUR)
+    return
+   }
    if(a.tier===3){
     remember(a,WINDOW)
     if(!result.pageMatched||!Number.isFinite(result.time)||!classifyCandidate(result,host(result.url))){reject(a,'Insufficient Tier 3 evidence');return}
