@@ -78,9 +78,12 @@ export class LedgerEvents {
   // reactions, and retaliation are separate developments.
   if(day&&!facts&&!s[2].includes('?')){
    const wire=title.replace(/\b(?:united states|u s)\b/g,'us').replace(/^(?:middle east crisis live |iran war live )?(?:trump says (?:the )?)?/,'')
-   const strike=wire.match(/^(us and israel|us israel|israel and us|us|israel|iran|china) (?:has |have )?(?:launch(?:es|ed)?|conduct(?:s|ed)?) (?:(?:joint|major|military|air) )*(?:strikes?|airstrikes?|attacks?) (?:on|against|targeting) (iran|israel|taiwan)(?: as trump reignites conflict)?$/)
-   if(strike&&!/\b(?:fresh|second|another|further|new wave|retaliat\w*|correction|denies|revised)\b/i.test(s[3]||''))
-    action=['strike',day,strike[1].includes('us')&&strike[1].includes('israel')?'us israel':strike[1],strike[2]].join('|')
+   const response=/^(?:iran fires missiles at israel in retaliation to us israeli strikes|(?:us and israel|us israel|israel and us) launch (?:joint )?(?:strikes|attack) on iran (?:tehran|iran) (?:responds|retaliates) with missiles)$/.test(wire)
+   const strike=wire.match(/^(us and israel|us israel|israel and us|us|israel|iran|china) (?:has |have )?(?:launch(?:es|ed)?|conduct(?:s|ed)?) (?:(?:joint|major|military|air) )*(?:strikes?|airstrikes?|attacks?) (?:on|against|targeting) (iran|israel|taiwan)(?: as trump (?:reignites conflict|issues new threat))?$/)
+   if(!/\b(?:fresh|second|another|further|new wave|correction|denies|revised)\b/i.test(s[3]||'')){
+    if(response)action=['strike',day,'iran','israel','response'].join('|')
+    else if(strike&&!/\bretaliat\w*/i.test(s[3]||''))action=['strike',day,strike[1].includes('us')&&strike[1].includes('israel')?'us israel':strike[1],strike[2]].join('|')
+   }
   }
   // Display only. Group a short tariff wire with its dated expansion.
   if(this.groupFilings&&day&&!s[2].includes('?')){
@@ -167,11 +170,39 @@ export class LedgerEvents {
     action=['filing',day,issuer,subject].join('|')
    }
   }
-  const entry={action,pub,row:s,id,day,path,title,facts,stages,tokens,recurring}
+  // A publisher often releases a short clip of an article under a
+  // separate URL. Use a publisher + headline prefix index, never a site-wide scan.
+  const video=/\/(?:videos?|video-news|videonews|videoshow|video-story)\//i.test(path)
+  const stem=path&&words.length>=5&&tokens.size>=4?path.split('/')[0]+'|'+words.slice(0,5).join(' '):''
+  const entry={action,pub,row:s,id,day,path,title,facts,stages,tokens,recurring,video,stem}
   this.memo.set(s,entry)
   return entry
  }
+ recap(a,b){
+  if(!a.video||b.video||!a.stem||a.stem!==b.stem||a.facts!==b.facts||a.stages!==b.stages||
+     !Number.isFinite(a.pub)||!Number.isFinite(b.pub)||Math.abs(a.pub-b.pub)>90*60000)return false
+  if(!b.title.startsWith(a.title+' ')||a.title.length<Math.max(24,b.title.length*.45))return false
+  // Keep new numbers, reversals and follow-ups from the clip.
+  const clip=(a.row[3]||'').replace(/No further details were provided\.?/ig,''),article=b.title+' '+(b.row[3]||'')
+  if(/\b(?:denies|revis\w*|correct\w*|updates?|withdraws?|cancels?|revers\w*|another|second|further|additional|new wave|fresh)\b/i.test(clip))return false
+  const figures=new Set(article.replace(/,/g,'').match(/\d+(?:\.\d+)?%?/g)||[])
+  return !(clip.replace(/,/g,'').match(/\d+(?:\.\d+)?%?/g)||[]).some(n=>!figures.has(n))
+ }
+ recapRows(rows){
+  const paired=new Set()
+  const written=new Map(),clips=[]
+  for(const row of rows){
+   const a=this.identity(row)
+   if(!a.stem)continue
+   if(a.video){clips.push(a);continue}
+   if(!written.has(a.stem))written.set(a.stem,[])
+   written.get(a.stem).push(a)
+  }
+  for(const a of clips)if(written.get(a.stem)?.some(b=>this.recap(a,b)))paired.add(a.row)
+  return paired
+ }
  matches(a,b){
+  if(this.recap(a,b))return true
   if(a.action&&a.action===b.action&&(a.action.startsWith("filing|")||Math.abs(a.pub-b.pub)<=86400000))return true
   if(a.action.startsWith('us tariff increase|')&&a.action.endsWith('|')&&b.action.startsWith(a.action))return true
   const samePath=a.path&&a.path===b.path
@@ -200,6 +231,7 @@ export class LedgerEvents {
  }
  buckets(a){
   const keys=['title:'+a.title]
+  if(a.stem)keys.push('media:'+a.stem)
   if(a.action)keys.push('agency:'+a.action)
   if(a.action.startsWith('us tariff increase|')&&!a.action.endsWith('|'))keys.push('agency:'+a.action.slice(0,a.action.lastIndexOf('|')+1))
   if(a.path)keys.push('url:'+a.path)
@@ -240,6 +272,7 @@ export class LedgerEvents {
    const {action}=this.identity(row)
    if(action.startsWith('us tariff increase|')&&!action.endsWith('|'))specific.add(action.slice(0,action.lastIndexOf('|')+1))
   }
+  for(const row of this.recapRows(rows))paired.add(row)
   return rows.filter(row=>!paired.has(row)&&!specific.has(this.identity(row).action)&&this.add(row))
  }
  find(row){
