@@ -228,7 +228,7 @@ test('All configured sources rotate in one hour on 12 scheduled ticks, without d
   if(!i)assert.equal(s.newStories,1)
   assert.ok(s.fetches<=12)
  }
- assert.equal(s.coverage.total,32);assert.equal(s.coverage.recent,feeds.length)
+ assert.equal(s.coverage.total,37);assert.equal(s.coverage.recent,feeds.length)
 })
 import {closePrices} from '../worker/market.js'
 test('Closing prices require complete membership and exact session, no invented observation hour',()=>{
@@ -323,14 +323,14 @@ test('Feed rotation skips cooldowns fairly, probes additions once and resumes at
  const health={Moneycontrol:{retryAt:base+3600000},'Financial Express':{retryAt:base+3600000}}
  const checked={},seen=new Set()
  let cursor=feeds.findIndex(f=>f[0]==='Moneycontrol')
- for(let i=0;i<8;i++){
+ for(let i=0;i<10;i++){
   const plan=feedPlan(cursor,health,base+i*300000,checked)
   assert.equal(new Set(plan.group.map(f=>f[0])).size,4)
   if(!i)assert.deepEqual(plan.group.slice(0,3),feeds.slice(-9,-6))
   for(const [name] of plan.group){assert.ok(!health[name]);seen.add(name);checked[name]=iso(base)}
   cursor=plan.next
  }
- assert.equal(seen.size,30)
+ assert.equal(seen.size,35)
  const blocked=Object.fromEntries(feeds.map(([k])=>[k,{retryAt:base+100}]))
  assert.equal(feedPlan(0,blocked,base,{}).group.length,0)
  assert.deepEqual(feedPlan(0,blocked,base+100,checked).group,feeds.slice(0,4))
@@ -688,4 +688,67 @@ test('V12 a new video recap cannot push the original written story out of the qu
  assert.equal(r.newStories,1)
  assert.equal(r.rejections.Duplicate,1)
  assert.equal((await get('edition.json')).stories[0][6],report.url)
+})
+
+import {economicEvents,readingList} from '../worker/auto-desk.js'
+const econURL='https://nfs.faireconomy.media/ff_calendar_thisweek.json'
+const release={date:'2026-12-21T08:30:00-05:00',title:'Core CPI m/m',country:'USD',impact:'High',previous:'0.2%',forecast:'0.3%',actual:'0.7%'}
+test('Economic schedule preserves offsets and numerical zero, excludes actuals and ambiguous timestamps',()=>{
+ const rows=economicEvents([release,release,{...release,date:'2026-12-21T08:30:00'},
+  {...release,date:'2026-12-21T19:00:00+05:30',country:'INR',impact:'Low',previous:0},
+  {...release,country:'CAD',impact:'Low'},{...release,date:'2026-12-31T08:30:00Z',impact:'Holiday'}],base)
+ assert.equal(rows.length,2)
+ assert.equal(rows[0].at,'2026-12-21T13:30:00.000Z')
+ assert.equal(rows[0].at,rows[1].at);assert.equal(rows[1].previous,'0')
+ assert.equal(rows[0].forecast,'0.3%');assert.ok(!('actual' in rows[0]))
+ assert.throws(()=>economicEvents([{...release,date:'2025-12-21T08:30:00Z'}],base))
+ assert.throws(()=>economicEvents({},base))
+})
+test('Digital asset editorial policy separates material incidents, decisions and fund flows from tips and tickers',()=>{
+ for(const title of ['SEC approves spot Ethereum ETF for trading','Bitcoin falls 7% as traders exit leveraged positions','US spot bitcoin ETFs see $200 million in net outflows','Binance halts withdrawals after $50 million hack','Stablecoin loses its peg in overnight trading']){
+  assert.equal(editorial(title).crypto,true,title)
+ }
+ for(const title of ['Bitcoin jumps 0.4% in early trade','Bitcoin jumps 3.6% in US trading','Ethereum could surge 50% this year','Sponsored crypto presale predicts 10x gains','Bitcoin price prediction after ETF approval','Ethereum jumps 9% next week?','Crypto Ltd — Quarterly financial results']){
+  assert.equal(editorial(title).main,false,title)
+ }
+})
+test('Weekly reading only displays fresh, dated Finshots archive links and filters duplicate entries',()=>{
+ const row={feed:true,title:'Why are banks raising deposit rates?',url:'https://finshots.in/archive/deposit-rates/',feedDescription:'',time:base-3*86400000}
+ const links=readingList([row,row,{...row,url:'https://finshots.in.example.org/archive/deposit-rates/'},{...row,time:base+3600},{...row,time:base-8*86400000},{...row,url:'https://finshots.in/archive/another/',feedConflict:true}],base)
+ assert.equal(links.length,1);assert.equal(links[0].at,iso(row.time))
+})
+test('Expanded feed fixtures share the edition and dedupe path, keep explainers and economic schedules out of alerts',async()=>{
+ const {env,get,put,responses,sql}=setup()
+ const start=feeds.findIndex(([name])=>name==='Investing.com Indicators')
+ env.V10_EXECUTOR='worker'
+ await put('v10-state.json',{cursor:start,pending:[]})
+ const crypto='Spot Bitcoin ETFs see $200 million in net outflows'
+ responses.set(feeds[start][1],()=>new Response(rss(item('US inflation eases to 2.4% in December','https://www.investing.com/news/economic-indicators/us-inflation-123'))))
+ responses.set(feeds[start+1][1],()=>new Response(rss(item('Why are banks raising deposit rates?','https://finshots.in/archive/deposit-rates/',iso(base-3*86400000))+item('RBI cuts repo rate by 25 basis points','https://finshots.in/archive/rbi-change/'))))
+ responses.set(feeds[start+2][1],()=>new Response(rss(item(crypto,'https://www.coindesk.com/markets/btc-flows')+item('RBI cuts rates by 35 bps','https://example.org/news')+item('Bitcoin jumps 10%','https://www.coindesk.com/sponsored/promo'))))
+ responses.set(feeds[start+3][1],()=>new Response(rss(item(crypto+' By Investing.com','https://www.investing.com/news/cryptocurrency-news/bitcoin-etf-123'))))
+ responses.set(econURL,()=>Response.json([release]))
+ const r=await runAuto(env,null,base)
+ assert.ok(r.fetches<=12)
+ const stories=(await get('edition.json')).stories
+ assert.equal(stories.length,3)
+ assert.ok(stories.every(s=>/tier=2/.test(s[1])))
+ assert.equal(stories.filter(s=>s[2]===crypto).length,1)
+ assert.match(stories.find(s=>s[2]===crypto)[4],/Fund flows/)
+ assert.equal(r.calendar.thisweek.rows.length,1)
+ assert.equal(r.reading.length,2)
+ const token='o.'+'c'.repeat(64)
+ sql.prepare('INSERT INTO ledger_sessions VALUES (?,?,?,?)').run(await hash('ledger-session-v1:'+token+':'+env.OWNER_PASSWORD),OWNER,0,base/1000+14400)
+ const api=async()=>worker.fetch(new Request('https://example.test/api/desk-sources',{headers:{cookie:'__Host-ledger_session='+token}}),env,{})
+ const response=await api()
+ assert.equal(response.status,200);assert.match(response.headers.get('cache-control'),/no-store/)
+ const data=await response.json()
+ assert.equal(data.events[0].forecast,'0.3%');assert.ok(!data.health);assert.equal(data.partial,false)
+ responses.set(econURL,()=>new Response('Busy',{status:503}))
+ const cached=await runAuto(env,null,base+300000)
+ assert.equal(cached.calendar.checked,iso(base))
+ const failed=await runAuto(env,null,base+3600000)
+ assert.match(failed.calendar.errors[0],/503/)
+ const last=await (await api()).json()
+ assert.equal(last.partial,true);assert.equal(last.asOf,iso(base));assert.equal(last.events.length,1)
 })
