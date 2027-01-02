@@ -4,7 +4,7 @@ import {guard,accountBar} from './auth.js';
 import {withStorage} from './storage.js';
 import core, {flushAlerts,readJSON,read,archiveRead,queryArchive,readIntelligence,readMarketReports,publish,publishIntelligence,publishMarketReports,processTelegram,pruneArticles,equivalent,valid,meta,storyDate,withinRetention,companyValid,flowValid,sectorValid,reportValid} from './core.js';
 const json=(body,status=200)=>Response.json(body,{status,headers:{'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}});
-const domains=['investing.com','finshots.in','coindesk.com','bbc.com','bbc.co.uk','aljazeera.com','france24.com','theguardian.com','indiatoday.in','indianexpress.com','bankofengland.co.uk','nseindia.com','nseindia.in','bseindia.com','sebi.gov.in','rbi.org.in','federalreserve.gov','pib.gov.in','mospi.gov.in','sec.gov','treasury.gov','bls.gov','bea.gov','nsdl.co.in','icra.in','careratings.com','crisilratings.com','indiaratings.co.in','cci.gov.in','ibbi.gov.in','nclt.gov.in','mca.gov.in','dgft.gov.in','finmin.gov.in','adanienterprises.com','adani.com','livemint.com','economictimes.indiatimes.com','business-standard.com','reuters.com','apnews.com','moneycontrol.com','cnbctv18.com','ndtvprofit.com','thehindubusinessline.com','financialexpress.com','ft.com','bloomberg.com','cnbc.com','ecb.europa.eu','imf.org','worldbank.org'];
+const domains=['decrypt.co','investing.com','finshots.in','coindesk.com','bbc.com','bbc.co.uk','aljazeera.com','france24.com','theguardian.com','indiatoday.in','indianexpress.com','bankofengland.co.uk','nseindia.com','nseindia.in','bseindia.com','sebi.gov.in','rbi.org.in','federalreserve.gov','pib.gov.in','mospi.gov.in','sec.gov','treasury.gov','bls.gov','bea.gov','nsdl.co.in','icra.in','careratings.com','crisilratings.com','indiaratings.co.in','cci.gov.in','ibbi.gov.in','nclt.gov.in','mca.gov.in','dgft.gov.in','finmin.gov.in','adanienterprises.com','adani.com','livemint.com','economictimes.indiatimes.com','business-standard.com','reuters.com','apnews.com','moneycontrol.com','cnbctv18.com','ndtvprofit.com','thehindubusinessline.com','financialexpress.com','ft.com','bloomberg.com','cnbc.com','ecb.europa.eu','imf.org','worldbank.org'];
 const urlKey=x=>{try{let u=new URL(x);if(u.protocol!=='https:'||u.username||u.password)return '';u.hash='';return u.href}catch{return ''}};
 function collectSources(result){
  const seen=new Set();
@@ -91,9 +91,12 @@ async function handle(req,env,ctx){
   if(u.pathname==='/api/desk-sources'&&req.method==='GET'){
    const status=await readJSON(env,'v10-status.json',{})
    const schedule=status?.calendar
-   const parts=[schedule?.thisweek,schedule?.nextweek].filter(x=>x?.at&&Date.parse(x.at)>Date.now()-48*3600000).sort((a,b)=>a.at.localeCompare(b.at))
+   const parts=[schedule?.thisweek,schedule?.BLS,schedule?.BEA].filter(x=>x?.at&&Date.parse(x.at)>Date.now()-48*3600000).sort((a,b)=>a.at.localeCompare(b.at))
    const events=new Map()
-   for(const part of parts)for(const e of part.rows)events.set([e.at,e.currency,e.title.toLowerCase()].join('|'),{...e,asOf:part.at})
+   for(const part of parts)for(const e of part.rows){
+    if(Date.parse(e.at)<Date.now()-86400000)continue
+    events.set([e.at,e.currency,e.title.toLowerCase()].join('|'),{...e,asOf:part.at})
+   }
    return json({events:[...events.values()].sort((a,b)=>a.at.localeCompare(b.at)),asOf:parts.at(-1)?.at||null,
     partial:!!schedule?.errors?.length,reading:(status?.reading||[]).filter(x=>Date.parse(x.at)>Date.now()-7*86400000)})
   }
