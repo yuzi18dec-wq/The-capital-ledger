@@ -599,6 +599,10 @@ test('V12 review is independent of the publication filter, and excludes self mat
  const rows=[{title,feed:true,label:'Mint Markets',url:mint+'steel',time:base}]
  const story=['Markets','News | published='+base,title,'','','',rows[0].url]
  assert.equal(compareCoverage(rows,[story],base).matched,0)
+ const audit=compareCoverage(rows,[story],base)
+ assert.equal(audit.alreadyListed,1);assert.equal(audit.unlisted,0)
+ assert.equal(audit.bySource["Mint Markets"].listed,1)
+ assert.equal(compareCoverage(rows,[],base).unlisted,1)
  story[6]='https://www.bbc.com/business/steel'
  assert.equal(compareCoverage(rows,[story],base).matched,1)
 })
@@ -641,4 +645,37 @@ test('V12 routine notices and consumer purchases do not surface as capital raisi
  for(const t of ['Bank Ltd (936454) — Intimation of Payment of Monthly Interest of Public Issue of NCDs','Acme Ltd (539143) — 1. To consider and approve the issue of equity shares by way of a Rights Issue.','Man orders Rs 1.02l 24-karat gold coin on New Year','Wall Street’s 2026 report card: Fourth straight year of gains','Stock market outlook 2027: Where to invest? Experts favour capex'])assert.ok(!editorial(t).public,t)
  assert.ok(editorial('Acme Ltd — Board approved issue of ₹500 crore in NCDs').main)
  assert.ok(editorial('Acme Ltd — Imposition of Penalty by BSE and NSE').routine)
+})
+test('V12 incremental archive writes preserve the middle chunks and safely rebase large updates',async()=>{
+ const {env,put,get,sql}=setup(),key='event-archive.json'
+ const raw={stories:['🌟'.repeat(210000),'Z'.repeat(430000),'T'.repeat(90000)],updatedAt:'a'}
+ await put(key,raw)
+ const parts=()=>sql.prepare("select key,value from ledger_documents where key like '~94/event-archive.json/0%' order by key").all()
+ const original=parts()
+ assert.ok(original.length>=4)
+ sql.exec("create table changes(k);create trigger watch after update on ledger_documents begin insert into changes values(new.key);end")
+ const store=async next=>atomic(env,async tx=>tx.BUCKET.put(key,JSON.stringify(next)))
+ raw.stories.unshift('New ₹ report');raw.updatedAt='b'
+ await store(raw)
+ assert.deepEqual(await get(key),raw)
+ assert.deepEqual(parts().slice(1,-1),original.slice(1,-1))
+ assert.equal(sql.prepare('select count(*) as n from changes').get().n,3)
+ raw.stories[1]='💡'.repeat(210000)
+ await store(raw);assert.deepEqual(await get(key),raw)
+ raw.stories.unshift('A'.repeat(180000))
+ await store(raw);assert.deepEqual(await get(key),raw)
+})
+test('V12 D1 lost acknowledgement is reconciled, failed writes are never assumed delivered',async()=>{
+ for(const committed of [true,false]){
+  const {env,put,get}=setup()
+  await put('queue',[1])
+  let attempts=0
+  const batch=env.DB.batch
+  env.DB.batch=async ops=>{attempts++;if(committed)await batch(ops);throw Error('D1_ERROR: Network connection lost.')}
+  const action=atomic(env,async tx=>{await tx.BUCKET.put('queue','[]');await tx.BUCKET.put('event','42');return 'ok'})
+  if(committed)assert.equal(await action,'ok')
+  else await assert.rejects(action,/Network connection lost/)
+  assert.equal(await get('event'),committed?42:null)
+  assert.deepEqual(await get('queue'),committed?[]:[1]);assert.equal(attempts,1)
+ }
 })
