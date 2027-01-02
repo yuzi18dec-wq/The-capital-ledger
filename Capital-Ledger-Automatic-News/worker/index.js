@@ -4,7 +4,7 @@ import {guard,accountBar} from './auth.js';
 import {withStorage} from './storage.js';
 import core, {flushAlerts,readJSON,read,archiveRead,queryArchive,readIntelligence,readMarketReports,publish,publishIntelligence,publishMarketReports,processTelegram,pruneArticles,equivalent,valid,meta,storyDate,withinRetention,companyValid,flowValid,sectorValid,reportValid} from './core.js';
 const json=(body,status=200)=>Response.json(body,{status,headers:{'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}});
-const domains=['bbc.com','bbc.co.uk','aljazeera.com','france24.com','theguardian.com','indiatoday.in','indianexpress.com','bankofengland.co.uk','nseindia.com','nseindia.in','bseindia.com','sebi.gov.in','rbi.org.in','federalreserve.gov','pib.gov.in','mospi.gov.in','sec.gov','treasury.gov','bls.gov','bea.gov','nsdl.co.in','icra.in','careratings.com','crisilratings.com','indiaratings.co.in','cci.gov.in','ibbi.gov.in','nclt.gov.in','mca.gov.in','dgft.gov.in','finmin.gov.in','adanienterprises.com','adani.com','livemint.com','economictimes.indiatimes.com','business-standard.com','reuters.com','apnews.com','moneycontrol.com','cnbctv18.com','ndtvprofit.com','thehindubusinessline.com','financialexpress.com','ft.com','bloomberg.com','cnbc.com','ecb.europa.eu','imf.org','worldbank.org'];
+const domains=['investing.com','finshots.in','coindesk.com','bbc.com','bbc.co.uk','aljazeera.com','france24.com','theguardian.com','indiatoday.in','indianexpress.com','bankofengland.co.uk','nseindia.com','nseindia.in','bseindia.com','sebi.gov.in','rbi.org.in','federalreserve.gov','pib.gov.in','mospi.gov.in','sec.gov','treasury.gov','bls.gov','bea.gov','nsdl.co.in','icra.in','careratings.com','crisilratings.com','indiaratings.co.in','cci.gov.in','ibbi.gov.in','nclt.gov.in','mca.gov.in','dgft.gov.in','finmin.gov.in','adanienterprises.com','adani.com','livemint.com','economictimes.indiatimes.com','business-standard.com','reuters.com','apnews.com','moneycontrol.com','cnbctv18.com','ndtvprofit.com','thehindubusinessline.com','financialexpress.com','ft.com','bloomberg.com','cnbc.com','ecb.europa.eu','imf.org','worldbank.org'];
 const urlKey=x=>{try{let u=new URL(x);if(u.protocol!=='https:'||u.username||u.password)return '';u.hash='';return u.href}catch{return ''}};
 function collectSources(result){
  const seen=new Set();
@@ -88,6 +88,15 @@ async function handle(req,env,ctx){
   const asset=await appAsset(req,core,env,ctx);if(asset)return asset;
   const access=await guard(req,env); if(access.response)return access.response;
   const principal=access.principal,u=new URL(req.url);
+  if(u.pathname==='/api/desk-sources'&&req.method==='GET'){
+   const status=await readJSON(env,'v10-status.json',{})
+   const schedule=status?.calendar
+   const parts=[schedule?.thisweek,schedule?.nextweek].filter(x=>x?.at&&Date.parse(x.at)>Date.now()-48*3600000).sort((a,b)=>a.at.localeCompare(b.at))
+   const events=new Map()
+   for(const part of parts)for(const e of part.rows)events.set([e.at,e.currency,e.title.toLowerCase()].join('|'),{...e,asOf:part.at})
+   return json({events:[...events.values()].sort((a,b)=>a.at.localeCompare(b.at)),asOf:parts.at(-1)?.at||null,
+    partial:!!schedule?.errors?.length,reading:(status?.reading||[]).filter(x=>Date.parse(x.at)>Date.now()-7*86400000)})
+  }
   if(u.pathname.startsWith('/telegram')&&!principal.owner)return json({error:'Owner only'},403);
   if(u.pathname==='/desk-review'&&req.method==='GET')return new Response(`<!doctype html><html lang="en"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Research review</title><style>body{max-width:850px;margin:32px auto;padding:0 18px;font:16px system-ui;background:#f6f8f7;color:#152b24}button{font:inherit;padding:10px 15px;background:#153e32;color:white;border:0;border-radius:8px;margin:4px}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:white;padding:16px;border:1px solid #ddd;border-radius:10px}a{color:#155d49}</style><a href="/">Back to The Capital Ledger</a><h1>Independent research review</h1><p>Each run checks feeds and publishes trusted updates. Hourly totals include all completed runs.</p><button id="run">Check this hour</button><button id="reload">Refresh status</button><p id="status" role="status"></p><pre id="draft"></pre><script>const status=document.getElementById('status'),draft=document.getElementById('draft');async function responseData(r){
  if(!(r.headers.get('content-type')||'').includes('application/json'))throw Error('Expected JSON from desk, received HTTP '+r.status+'. Check your session and Worker logs.')
