@@ -50,6 +50,9 @@ export function brief(title,...details){
   explain('Public spending can change demand for government contracts and the amount the treasury needs to borrow.','The size and timing depend on final approval and how the spending is funded.')
  }else if(/\b(?:confidence vote|no confidence|coalition collaps\w*|elections?|military coup|prime minister resigns|budget bill|debt ceiling|government shutdown)\b/i.test(title)){
   explain('A change in political control or funding can alter the timing of taxes, spending and borrowing.','The policy impact depends on which measures actually take effect.')
+ }else if(/\b(?:missiles?|airstrikes?|air strikes?|launch(?:es|ed)? strikes?|military attacks?)\b/i.test(title)&&/\b(?:taiwan|iran)\b/i.test(title)){
+  if(/\btaiwan\b/i.test(title))explain('Chip buyers face a risk of delivery delays.','Check foundry output and shipping schedules before assuming a shortage.')
+  else explain('Oil importers could face higher freight and insurance costs.','Check tanker traffic through Hormuz before assuming a supply loss.')
  }else if(/\b(?:ceasefire|peace deal|blockade|invasion|declaration of war|declare[sd]? war on)\b/i.test(title)){
   explain('Changes in conflict risk can affect energy supplies and transport insurance.','The effect depends on whether production or trade routes are disrupted.')
  }else if(/\b(?:cyber ?fraud|cyberattack|bank fraud|siphoning|data breach)\b/i.test(title)){
@@ -318,6 +321,13 @@ export function editorial(title, tier=2, age=0){
  const puzzle=/\b(?:paradox|defies logic|makes no sense|phillips curve (?:is )?broken)\b/i.test(headline)
  if((hype||guru||omen||puzzle)&&!/\b(?:files for bankruptcy|defaults on|raises? .{0,22}crore|wins? .{0,50}contract|signed an agreement|imposes sanctions|cuts repo rate|acquires? a stake)\b/i.test(headline))return remove('Promotional or speculative framing')
  if(!filing&&/\b(?:eps|earnings per share)\b/i.test(t)&&/\b(?:beats?|misses|expectations|rose|rises|grew|growth|falls?|jumps?|quarterly)\b/i.test(t))return personal('Financial results')
+ // Distinguish a transaction from a union pay vote or a personal visa fee.
+ if(!filing&&/\b(?:green card|immigration rules|visa fees?|visa checks?)\b/i.test(t)&&
+   !/\b(?:it firms?|exporters?|revenues?|earnings|hiring costs?|remittances?|trade pact|foreign investment|tariffs?)\b/i.test(t))
+  return {...excluded('Personal immigration guidance'),worldNoise:true}
+ if(!filing&&/\b(?:pay rise|wage increase|pay deal)\b/i.test(t)&&/\b(?:union|members|workers|drivers)\b/i.test(t)&&
+   !/\b(?:operating costs?|profits?|guidance|nationwide strike|production halt)\b/i.test(t))
+  return {...excluded('Workplace vote without a corporate transaction'),worldNoise:true}
  // Personal coverage overrides score, including high-ranked exchange copies.
  const acquisition=/\b(?:acq|acqn|acqui(?:re[sd]?|ring|sitions?)|takeovers?|take over|buyouts?|buy out|open offer to buy)\b/i.test(t)&&!/\b(?:customer|user|talent|subscriber) acquisition (?:cost|rate|strategy)/i.test(t)
  const stake=/\b(?:buy(?:s|ing)?|bought|picks? up|takes?|purchases?|eyes|snaps? up|agrees? to buy)\b.{0,70}\b(?:stake|equity interest|controlling interest|majority interest)\b|\bstake (?:purchase|buy)\b/i.test(t)
@@ -384,10 +394,19 @@ export function editorial(title, tier=2, age=0){
  const enacted=/\b(?:approv\w*|signs?|signed|impos\w*|slaps?|levies|adopt\w*|lifts?|passes|passed|reject\w*|suspend\w*|tighten\w*|restrict\w*|bans?|banning|banned|revok\w*|introduc\w*|agrees?|agreed|takes? effect|ends?|announc\w*)\b/i.test(t)
  const fiscal=politics&&enacted&&/\b(?:budget|debt ceiling|tax\w*|spending|stimulus|funding bill|government shutdown|subsid\w*|pension reform|privati[sz]ation)\b/i.test(t)
  const transition=politics&&(!/\b(?:wins?|won|defeats?|loses?|lost)\b/i.test(t)||/\b(?:elections?|runoff|majority|confidence vote|referendum|seats?|presidency|second term|third term)\b/i.test(t))&&!/\b(?:vice president|company president|bank president|president of the board|president of the company|president of the bank)\b/i.test(t)&&/\b(?:presidential|parliamentary|general|national|snap) election\w*\b|\b(?:prime minister|president|ruling coalition|confidence vote|no confidence|military coup|ruling party|parliamentary majority|opposition party)\b/i.test(t)&&/\b(?:wins?|won|defeats?|loses?|lost|resigns?|resigned|ousted|collaps\w*|topples?|overthrown|takes power|falls)\b/i.test(t)
- const conflict=/\b(?:ceasefire|peace (?:deal|agreement)|embargo|export controls?|export restrictions?|trade pact|defence spending|defense spending|sanctions?|tariffs?|asset freeze|money transfers)\b/i.test(t)&&enacted||/\b(?:declares? war on|declared war on|launches (?:a )?(?:full scale )?invasion of|ceasefire (?:begins|collapses|expires))\b/i.test(t)
+ // Direct interstate escalation at an energy or semiconductor chokepoint
+ // is a supply risk. Never infer that traffic or prices have actually changed.
+ const theatre=t.replace(/\bu\.s\./gi,'US')
+ const actionable=/\b(?:launch(?:es|ed)?|conduct(?:s|ed)?|carr(?:y|ies|ied) out|fire[sd]?)\s+(?:(?:major|fresh|joint|new|military|missile|air|ballistic|retaliatory|large scale) ){0,3}(?:attacks?|strikes?|airstrikes?|missiles?) (?:at|on|against|into|targeting)\b/i.test(theatre)
+ const escalation=actionable&&(/\biran\b/i.test(t)&&/\b(?:us|u\.s|israel|israeli|united states)\b/i.test(theatre)||
+  /\btaiwan\b/i.test(t)&&/\b(?:china|chinese)\b/i.test(t))&&
+  !/\b(?:alleged|denied|plans?|likely|will|forecast|simulat\w*|exercises?|drill|rehears\w*|warns?|fears?|not|doubts?|unconfirmed|cyber|verbal|political|last year|years ago)\b|\?/i.test(t)
+ if(!filing&&!disruption&&!fiscal&&/\bceasefire\b/i.test(t)&&/\b(?:accus\w*|missile alerts?|blame\w*|talks|rumou?rs?)\b/i.test(t)&&!/\b(?:oil|exports?|energy|metals?|grain|shipping|sanctions?|gas prices?)\b/i.test(t))
+  return {...excluded('Conflict commentary without a new economic event'),worldNoise:true}
+ const conflict=escalation||/\b(?:ceasefire|peace (?:deal|agreement)|embargo|export controls?|export restrictions?|trade pact|defence spending|defense spending|sanctions?|tariffs?|asset freeze|money transfers)\b/i.test(t)&&enacted||/\b(?:declares? war on|declared war on|launches (?:a )?(?:full scale )?invasion of|ceasefire (?:begins|collapses|expires))\b/i.test(t)
  const speculation=/\b(?:if|could|might|may|polls? suggest|poll shows|opinion|explainer|expected to|what (?:would|if)|projected to|campaign|rumou?rs?|claims?|weighs|considers?|threatens?|reportedly|denies|seeks?|urges?)\b/i.test(t)
  if(!filing&&!education&&!commentary&&!speculation&&!/\b(?:football|cricket|sports?|film|award show|local election)\b/i.test(t)&&(disruption||conflict||transition||fiscal)){
-  const urgent=disruption||/\b(?:coup|government shutdown|blockade)\b/i.test(t)
+  const urgent=escalation||disruption||/\b(?:coup|government shutdown|blockade)\b/i.test(t)
   return {main:true,public:true,routine:false,urgent,debt,funding,global:true,score:urgent?96:85,reason:disruption?'Trade and energy disruption':fiscal?'Fiscal policy':transition?'Political transition':'Geopolitics'}
  }
  // A confirmed supply interruption remains relevant even alongside a speculative political clause.
