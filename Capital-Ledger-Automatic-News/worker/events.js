@@ -73,14 +73,21 @@ export class LedgerEvents {
   const tokens=new Set(words.filter(w=>w.length>=2&&!/^(?:the|by|in|to|of|on|from|for|and|with|an|as|its|at|after|gets?|news|announces?|announced|details|update|here|what|know|all|about|today|check|how|why|more|than|into|million|billion|crore|lakh|trillion)$/.test(w)))
   const recurring=/\b(?:daily|weekly|morning|closing|auction|report|roundup|snapshot|wrap|dividend|market today|trading window)\b/.test(title)
   // Match agency actions across time zones without merging market reactions or revisions.
-  let action=''
+  let action='',incident='',detail=0
   // Merge bare dispatches only. Named targets, later waves, commodity
   // reactions, and retaliation are separate developments.
   if(day&&!facts&&!s[2].includes('?')){
    const wire=title.replace(/\b(?:united states|u s)\b/g,'us').replace(/^(?:middle east crisis live |iran war live )?(?:trump says (?:the )?)?/,'')
    const response=/^(?:iran fires missiles at israel in retaliation to us israeli strikes|(?:us and israel|us israel|israel and us) launch (?:joint )?(?:strikes|attack) on iran (?:tehran|iran) (?:responds|retaliates) with missiles)$/.test(wire)
    const strike=wire.match(/^(us and israel|us israel|israel and us|us|israel|iran|china) (?:has |have )?(?:launch(?:es|ed)?|conduct(?:s|ed)?) (?:(?:joint|major|military|air) )*(?:strikes?|airstrikes?|attacks?) (?:on|against|targeting) (iran|israel|taiwan)(?: as trump (?:reignites conflict|issues new threat))?$/)
-   if(!/\b(?:fresh|second|another|further|new wave|correction|denies|revised)\b/i.test(s[3]||'')){
+   if(!/\b(?:second|another|third|additional|follow[- ]up|correction|denies|revised|withdrawn)\b/i.test(s[3]||'')){
+    // A short wire may omit a co-participant. Only let a more complete
+    // report supersede it in the same window. Retaliation by itself is news.
+    const combined=response&&wire.startsWith('us')&&wire.includes('israel')
+    if(combined||strike&&strike[2]==='iran'&&strike[1].includes('us')){
+     incident='us strikes iran'
+     detail=combined?3:strike[1].includes('israel')?2:1
+    }
     if(response)action=['strike',day,'iran','israel','response'].join('|')
     else if(strike&&!/\bretaliat\w*/i.test(s[3]||''))action=['strike',day,strike[1].includes('us')&&strike[1].includes('israel')?'us israel':strike[1],strike[2]].join('|')
    }
@@ -174,11 +181,13 @@ export class LedgerEvents {
   // separate URL. Use a publisher + headline prefix index, never a site-wide scan.
   const video=/\/(?:videos?|video-news|videonews|videoshow|video-story)\//i.test(path)
   const stem=path&&words.length>=5&&tokens.size>=4?path.split('/')[0]+'|'+words.slice(0,5).join(' '):''
-  const entry={action,pub,row:s,id,day,path,title,facts,stages,tokens,recurring,video,stem}
+  const entry={action,incident,detail,pub,row:s,id,day,path,title,facts,stages,tokens,recurring,video,stem}
   this.memo.set(s,entry)
   return entry
  }
  recap(a,b){
+  if(a.incident&&a.incident===b.incident&&a.detail<b.detail&&Math.abs(a.pub-b.pub)<=90*60000&&
+    !/\d+\s*(?:%|missiles?|drones?|deaths?|injured|sites?|targets?)|\b(?:denial|retract\w*|contradict\w*|revers\w*|casualties|killed|damaged)\b/i.test(a.row[3]||''))return true
   if(!a.video||b.video||!a.stem||a.stem!==b.stem||a.facts!==b.facts||a.stages!==b.stages||
      !Number.isFinite(a.pub)||!Number.isFinite(b.pub)||Math.abs(a.pub-b.pub)>90*60000)return false
   if(!b.title.startsWith(a.title+' ')||a.title.length<Math.max(24,b.title.length*.45))return false
@@ -190,19 +199,22 @@ export class LedgerEvents {
  }
  recapRows(rows){
   const paired=new Set()
-  const written=new Map(),clips=[]
+  const written=new Map(),clips=[],wires=[]
   for(const row of rows){
    const a=this.identity(row)
+   if(a.incident)wires.push(a)
    if(!a.stem)continue
    if(a.video){clips.push(a);continue}
    if(!written.has(a.stem))written.set(a.stem,[])
    written.get(a.stem).push(a)
   }
   for(const a of clips)if(written.get(a.stem)?.some(b=>this.recap(a,b)))paired.add(a.row)
+  for(const a of wires)if(wires.some(b=>this.recap(a,b)))paired.add(a.row)
   return paired
  }
  matches(a,b){
   if(this.recap(a,b))return true
+  if(a.action.startsWith('strike|')&&a.action===b.action)return Math.abs(a.pub-b.pub)<=90*60000
   if(a.action&&a.action===b.action&&(a.action.startsWith("filing|")||Math.abs(a.pub-b.pub)<=86400000))return true
   if(a.action.startsWith('us tariff increase|')&&a.action.endsWith('|')&&b.action.startsWith(a.action))return true
   const samePath=a.path&&a.path===b.path
@@ -231,6 +243,7 @@ export class LedgerEvents {
  }
  buckets(a){
   const keys=['title:'+a.title]
+  if(a.incident)keys.push('wire:'+a.incident)
   if(a.stem)keys.push('media:'+a.stem)
   if(a.action)keys.push('agency:'+a.action)
   if(a.action.startsWith('us tariff increase|')&&!a.action.endsWith('|'))keys.push('agency:'+a.action.slice(0,a.action.lastIndexOf('|')+1))
