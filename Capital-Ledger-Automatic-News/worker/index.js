@@ -98,7 +98,9 @@ async function handle(req,env,ctx){
     events.set([e.at,e.currency,e.title.toLowerCase()].join('|'),{...e,asOf:part.at})
    }
    return json({events:[...events.values()].sort((a,b)=>a.at.localeCompare(b.at)),asOf:parts.at(-1)?.at||null,
-    partial:!!schedule?.errors?.length,reading:(status?.reading||[]).filter(x=>Date.parse(x.at)>Date.now()-7*86400000)})
+    partial:!!schedule?.errors?.length,
+    unavailable:Object.entries({thisweek:'Forex Factory',BLS:'US Labor Statistics',BEA:'US Economic Analysis'}).filter(([id])=>schedule?.errors?.some(e=>e.startsWith(id+' '))).map(([,name])=>name),
+    reading:(status?.reading||[]).filter(x=>Date.parse(x.at)>Date.now()-7*86400000)})
   }
   if(u.pathname.startsWith('/telegram')&&!principal.owner)return json({error:'Owner only'},403);
   if(u.pathname==='/desk-review'&&req.method==='GET')return new Response(`<!doctype html><html lang="en"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Research review</title><style>body{max-width:850px;margin:32px auto;padding:0 18px;font:16px system-ui;background:#f6f8f7;color:#152b24}button{font:inherit;padding:10px 15px;background:#153e32;color:white;border:0;border-radius:8px;margin:4px}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:white;padding:16px;border:1px solid #ddd;border-radius:10px}a{color:#155d49}</style><a href="/">Back to The Capital Ledger</a><h1>Independent research review</h1><p>Each run checks feeds and publishes trusted updates. Hourly totals include all completed runs.</p><button id="run">Check this hour</button><button id="reload">Refresh status</button><p id="status" role="status"></p><pre id="draft"></pre><script>const status=document.getElementById('status'),draft=document.getElementById('draft');async function responseData(r){
