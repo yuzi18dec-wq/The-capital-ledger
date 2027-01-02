@@ -679,3 +679,13 @@ test('V12 D1 lost acknowledgement is reconciled, failed writes are never assumed
   assert.deepEqual(await get('queue'),committed?[]:[1]);assert.equal(attempts,1)
  }
 })
+test('V12 a new video recap cannot push the original written story out of the queue',async()=>{
+ const {env,put,get}=setup(),title='US and Israel launch strikes on Iran'
+ const wire={title,feed:true,time:base,label:'France 24',url:'https://www.france24.com/en/video/story'}
+ const report={...wire,title:title+', Tehran responds with missiles',time:base-24*60000,url:'https://www.france24.com/en/world/story'}
+ await put('auto-v5-pending.json',[wire,report])
+ const r=await runAuto(env,null,base)
+ assert.equal(r.newStories,1)
+ assert.equal(r.rejections.Duplicate,1)
+ assert.equal((await get('edition.json')).stories[0][6],report.url)
+})
