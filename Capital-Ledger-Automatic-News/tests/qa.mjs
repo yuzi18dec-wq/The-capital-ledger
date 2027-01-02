@@ -753,7 +753,7 @@ test('Expanded feed fixtures share the edition and dedupe path, keep explainers 
  const failed=await runAuto(env,null,base+3600000)
  assert.match(failed.calendar.errors[0],/503/)
  const last=await (await api()).json()
- assert.equal(last.partial,true);assert.equal(last.asOf,iso(base));assert.equal(last.events.length,2)
+ assert.equal(last.partial,true);assert.deepEqual(last.unavailable,["Forex Factory"]);assert.equal(last.asOf,iso(base));assert.equal(last.events.length,2)
 })
 test('Economic calendar is private and readable by signed-in viewers without exposing worker status',async()=>{
  const {env,put,sql}=setup(),token='v.'+'a'.repeat(64)
@@ -778,4 +778,23 @@ test('Government release calendars unfold names and respect time zones, DST and 
  assert.equal(officialSchedule(local,'BLS',base)[0].at,gdp.at)
  assert.equal(officialSchedule(local.replace('20261222','20260722'),'BLS',Date.parse('2026-07-15T00:00:00Z'))[0].at,'2026-07-22T12:30:00.000Z')
  for(const raw of [local.replace(';TZID=America/New_York',''),icsSample.replace('END:VEVENT','STATUS:CANCELLED\r\nEND:VEVENT'),'<html>Forbidden</html>'])assert.throws(()=>officialSchedule(raw,'BLS',base))
+})
+test('Undated Investing.com RSS checks only relevant pages and carries the verified time into crypto coverage',async()=>{
+ const {env,put,get,responses}=setup()
+ const cursor=feeds.findIndex(([name])=>name==='Investing.com Crypto')
+ const article='https://www.investing.com/news/cryptocurrency-news/btc-etfs-123'
+ const headline='Bitcoin ETFs post $300 million in net inflows'
+ const noise=article+'-noise'
+ let noiseHits=0
+ await put('v10-state.json',{cursor,pending:[]})
+ responses.set(feeds[cursor][1],()=>new Response(rss(item(headline,article,'')+item('Bitcoin price today jumps 0.8%',noise,''))))
+ responses.set(noise,()=>{noiseHits++;return new Response('')})
+ const at=iso(base-600000)
+ responses.set(article,()=>new Response('<meta property="article:published_time" content="'+at+'"><meta property="og:title" content="'+headline+'">',{headers:{'Content-Type':'text/html'}}))
+ const r=await runAuto(env,null,base)
+ assert.equal(r.pageRequests,1);assert.equal(noiseHits,0)
+ assert.equal(r.coverage.details['Investing.com Crypto'].needsPageTime,2)
+ const [s]=(await get('edition.json')).stories
+ assert.equal(s[0],'Markets');assert.match(s[1],/Digital assets/);assert.ok(s[1].includes('published='+(base-600000)))
+ assert.match(s[3],/Investors put \$300 million more/)
 })
