@@ -228,7 +228,7 @@ test('All configured sources rotate in one hour on 12 scheduled ticks, without d
   if(!i)assert.equal(s.newStories,1)
   assert.ok(s.fetches<=12)
  }
- assert.equal(s.coverage.total,37);assert.equal(s.coverage.recent,feeds.length)
+ assert.equal(s.coverage.total,38);assert.equal(s.coverage.recent,feeds.length)
 })
 import {closePrices} from '../worker/market.js'
 test('Closing prices require complete membership and exact session, no invented observation hour',()=>{
@@ -330,7 +330,7 @@ test('Feed rotation skips cooldowns fairly, probes additions once and resumes at
   for(const [name] of plan.group){assert.ok(!health[name]);seen.add(name);checked[name]=iso(base)}
   cursor=plan.next
  }
- assert.equal(seen.size,35)
+ assert.equal(seen.size,36)
  const blocked=Object.fromEntries(feeds.map(([k])=>[k,{retryAt:base+100}]))
  assert.equal(feedPlan(0,blocked,base,{}).group.length,0)
  assert.deepEqual(feedPlan(0,blocked,base+100,checked).group,feeds.slice(0,4))
@@ -727,6 +727,9 @@ test('Expanded feed fixtures share the edition and dedupe path, keep explainers 
  responses.set(feeds[start+1][1],()=>new Response(rss(item('Why are banks raising deposit rates?','https://finshots.in/archive/deposit-rates/',iso(base-3*86400000))+item('RBI cuts repo rate by 25 basis points','https://finshots.in/archive/rbi-change/'))))
  responses.set(feeds[start+2][1],()=>new Response(rss(item(crypto,'https://www.coindesk.com/markets/btc-flows')+item('RBI cuts rates by 35 bps','https://example.org/news')+item('Bitcoin jumps 10%','https://www.coindesk.com/sponsored/promo'))))
  responses.set(feeds[start+3][1],()=>new Response(rss(item(crypto+' By Investing.com','https://www.investing.com/news/cryptocurrency-news/bitcoin-etf-123'))))
+ for(const u of ['https://www.bls.gov/schedule/news_release/bls.ics','https://www.bea.gov/news/schedule/ics/online-calendar-subscription.ics']){
+  responses.set(u,()=>new Response(icsSample))
+ }
  responses.set(econURL,()=>Response.json([release]))
  const r=await runAuto(env,null,base)
  assert.ok(r.fetches<=12)
@@ -750,7 +753,7 @@ test('Expanded feed fixtures share the edition and dedupe path, keep explainers 
  const failed=await runAuto(env,null,base+3600000)
  assert.match(failed.calendar.errors[0],/503/)
  const last=await (await api()).json()
- assert.equal(last.partial,true);assert.equal(last.asOf,iso(base));assert.equal(last.events.length,1)
+ assert.equal(last.partial,true);assert.equal(last.asOf,iso(base));assert.equal(last.events.length,2)
 })
 test('Economic calendar is private and readable by signed-in viewers without exposing worker status',async()=>{
  const {env,put,sql}=setup(),token='v.'+'a'.repeat(64)
@@ -763,4 +766,16 @@ test('Economic calendar is private and readable by signed-in viewers without exp
  assert.equal(response.status,200)
  const data=await response.json()
  assert.equal(data.events.length,1);assert.ok(!data.review)
+})
+
+import {officialSchedule} from '../worker/auto-desk.js'
+const icsSample='BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nSUMMARY:Gross Domestic Produc\r\n t\\, Q3\r\nDTSTART;VALUE=DATE-TIME:20261222T133000Z\r\nEND:VEVENT\r\nEND:VCALENDAR'
+test('Government release calendars unfold names and respect time zones, DST and cancellations',()=>{
+ const [gdp]=officialSchedule(icsSample,'BEA',base)
+ assert.equal(gdp.title,'Gross Domestic Product, Q3')
+ assert.equal(gdp.at,'2026-12-22T13:30:00.000Z')
+ const local=icsSample.replace(';VALUE=DATE-TIME:20261222T133000Z',';TZID=America/New_York:20261222T083000')
+ assert.equal(officialSchedule(local,'BLS',base)[0].at,gdp.at)
+ assert.equal(officialSchedule(local.replace('20261222','20260722'),'BLS',Date.parse('2026-07-15T00:00:00Z'))[0].at,'2026-07-22T12:30:00.000Z')
+ for(const raw of [local.replace(';TZID=America/New_York',''),icsSample.replace('END:VEVENT','STATUS:CANCELLED\r\nEND:VEVENT'),'<html>Forbidden</html>'])assert.throws(()=>officialSchedule(raw,'BLS',base))
 })
