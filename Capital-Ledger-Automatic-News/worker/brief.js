@@ -42,7 +42,9 @@ export function brief(title,...details){
  let summary=detail?.replace(/^.{1,130}? has informed the (?:stock )?exchange (?:about|regarding) ['"]?(?:intimation regarding )?/i,'').replace(/['"]\.?$/,'').replace(/\bMTPA\b/gi,'million tonnes a year').replace(/\bYoY\b/gi,'year on year').replace(/\bQoQ\b/gi,'from the previous quarter')
  let impact='',risk=''
  const explain=(effect,downside)=>{impact=effect;risk=downside}
- if(/\b(?:strait of hormuz|hormuz tankers?|red sea|suez canal|shipping lanes?|oil tankers?|black sea ports?|oil exports?|lng shipments?)\b/i.test(title)){
+ if(/\bforce majeure\b/i.test(title)&&/\b(?:lng|crude|oil|gas|fuel|supplies|supply|exports?)\b/i.test(title)){
+  explain('Buyers may have to replace contracted shipments at spot prices.','Check the volumes affected and how long the interruption lasts.')
+ }else if(/\b(?:strait of hormuz|hormuz tankers?|red sea|suez canal|shipping lanes?|oil tankers?|black sea ports?|oil exports?|lng shipments?)\b/i.test(title)){
   explain('A change in route availability can move freight costs and delivery times.','Longer voyages or higher insurance costs could raise the landed cost of imports.')
  }else if(/\b(?:sanctions?|embargo|export controls?|export restrictions?)\b/i.test(title)){
   explain('Trade restrictions can change who can buy, sell or finance the affected goods.','The impact depends on the effective date, exemptions and alternative suppliers.')
@@ -92,6 +94,18 @@ export function brief(title,...details){
   explain('The site could support future production.','Construction delays could tie up cash before sales begin.')
  }else if(/\b(?:invests in|investment in)\b/i.test(title)&&/\b(?:ai|software|startup|technology platform)\b/i.test(title)){
   explain(/hiring|onboarding/i.test(text)?'Automating hiring could lower recruitment costs.':'The investment could give the buyer access to new technology.','Integration costs could outweigh any savings.')
+ }else if(/\b(?:joint venture|jv)\b/i.test(title)&&/\b(?:invests?|capital injection|investment|funding)\b/i.test(title)){
+  explain('New capital could help the partners fund their joint project.','Returns depend on when the money is paid in and the project starts earning.')
+ }else if(/\b(?:data cent(?:er|re)s?|nuclear energy)\b/i.test(title)&&/\b(?:commits?|expansion|capex|invests?|investment)\b/i.test(title)){
+  explain('Construction could generate equipment orders before the new sites earn revenue.','Power availability, financing costs and approval delays could reduce returns.')
+ }else if(/\b(?:forex|currency|dollar|fx) swaps?\b/i.test(title)){
+  explain('Swap pricing affects the cost of hedging foreign borrowing.','Borrowers could face higher costs when the hedge expires.')
+ }else if(/\b(?:treasury|bond) selloff\b/i.test(title)){
+  explain('Falling bond prices can lift yields and make new debt more expensive.','Longer-dated bonds are generally more sensitive to rate changes.')
+ }else if(/\bipos?\b/i.test(title)&&/\bsebi\b/i.test(title)&&/\b(?:clears?|nod|approv\w*|observations)\b/i.test(title)){
+  explain('The issuers can move closer to a public offering. Clearance does not set the listing price.','The timetable and how much cash goes to the companies depend on the final terms.')
+ }else if(/\bguidance\b/i.test(title)&&/\b(?:revenue|profits?|pat|earnings)\b/i.test(title)){
+  explain('Management’s outlook can change sales or earnings expectations.','Check actual results and operating cash flow before relying on the target.')
  }else if(/\b(?:fd|fixed deposit) rates?\b/i.test(title)){
   if(!summary&&/pays up to/i.test(title))summary='The reported maximum is '+title.split(/pays up to/i).pop().trim()+' for the '+(title.match(/\d+-day/i)?.[0]||'stated')+' deposit. Eligibility may vary.'
   explain('The revised rates affect returns on new deposits.','The top rate may apply only to certain customers.')
@@ -211,6 +225,11 @@ export function presentEdition(data,cache={}){
    s=[...s.slice(0,3),summary,s[4].includes('Large companies have more influence')?impact+(s[4].match(/ (?:Independent report|Also reported by) .+$/)?.[0]||''):s[4],...s.slice(5)]
   }
   if(s[4].includes('\nRisk: ')){
+   if(/^Market impact: Unclear/.test(s[4])&&/\b(?:force majeure|joint venture|jv|data cent(?:er|re)s?|nuclear energy|swaps?|selloff|ipos?|guidance)\b/i.test(s[2])){
+    const impact=checkedBrief(s[2],s[3].replace(/^Summary: /,''))[1]
+    if(!/^Market impact: (?:Unclear|Financial figures need review)/.test(impact))
+     return [...s.slice(0,4),impact+(s[4].match(/ (?:Independent report|Also reported by) .+$/)?.[0]||''),...s.slice(5)]
+   }
    if(/^(?:Market impact: Unclear|Market impact: Only new shares)/.test(s[4])&&/\b(?:cyber ?fraud|cyberattack|bank fraud|siphoning|data breach|(?:begin|start|commence|begins|starts|commences) (?:commercial )?production|ipo\b.*\b(?:blueprint|lessons?|case study))\b/i.test(s[2])){
     const impact=checkedBrief(s[2],s[3].replace(/^Summary: /,''))[1]
     return [...s.slice(0,4),impact+(s[4].match(/ (?:Independent report|Also reported by) .+$/)?.[0]||''),...s.slice(5)]
@@ -321,6 +340,9 @@ export function editorial(title, tier=2, age=0){
  const puzzle=/\b(?:paradox|defies logic|makes no sense|phillips curve (?:is )?broken)\b/i.test(headline)
  if((hype||guru||omen||puzzle)&&!/\b(?:files for bankruptcy|defaults on|raises? .{0,22}crore|wins? .{0,50}contract|signed an agreement|imposes sanctions|cuts repo rate|acquires? a stake)\b/i.test(headline))return remove('Promotional or speculative framing')
  if(!filing&&/\b(?:eps|earnings per share)\b/i.test(t)&&/\b(?:beats?|misses|expectations|rose|rises|grew|growth|falls?|jumps?|quarterly)\b/i.test(t))return personal('Financial results')
+ if(/^settlement order\b/i.test(t)&&/\b(?:delay in|delayed|late|non filing)\b.{0,35}\b(?:intimation|disclosure|filing)\b/i.test(t)&&!/\b(?:fraud|default|suspension|insider trading|manipulation)\b/i.test(t))return remove('Administrative settlement')
+ if(!filing&&/^(?:of a law tweak and|how (?:does|will) .{1,50} plan to|what to know about)\b/i.test(t)&&!/\b(?:approved|enacted|imposes|announces|changes rules|takes effect)\b/i.test(t))
+  return {...excluded('Background without a new decision'),worldNoise:true}
  // Distinguish a transaction from a union pay vote or a personal visa fee.
  if(!filing&&/\b(?:green card|immigration rules|visa fees?|visa checks?)\b/i.test(t)&&
    !/\b(?:it firms?|exporters?|revenues?|earnings|hiring costs?|remittances?|trade pact|foreign investment|tariffs?)\b/i.test(t))
@@ -390,19 +412,22 @@ export function editorial(title, tier=2, age=0){
  const supplyShock=/\b(?:copper|lithium|wheat|rice|fertili[sz]er|rare earths?|aluminium|aluminum|iron ore|coal|nickel|cobalt|potash)\b/i.test(t)&&
   /\b(?:exports?|imports?|supply|shipments?|production|output|mine|smelter)\b/i.test(t)&&
   /\b(?:halts?|halted|suspends?|suspended|stops?|restarts?|disrupted|resumes?|shuts?|curbs?|bans?|blocks?|cuts?)\b/i.test(t)
- const disruption=supplyShock||routes&&physical&&/\b(?:blockades?|blocked|blocks|shuts?|shutdown|closes?|closed|halts?|halted|disrupt\w*|attack\w*|strikes?|resumes?|reopens?|suspends?|rerout\w*)\b/i.test(t)
+ const forceMajeure=/\b(?:invok(?:es?|ed)|declar(?:es?|ed)|lifts?|lifted|ends?|ended) force majeure\b/i.test(t)&&/\b(?:lng|oil|gas|fuel|supplies|supply|exports?|shipments?|ports?|production)\b/i.test(t)
+ const disruption=supplyShock||forceMajeure||routes&&physical&&/\b(?:blockades?|blocked|blocks|shuts?|shutdown|closes?|closed|halts?|halted|disrupt\w*|attack\w*|strikes?|resumes?|reopens?|suspends?|rerout\w*)\b/i.test(t)
  const enacted=/\b(?:approv\w*|signs?|signed|impos\w*|slaps?|levies|adopt\w*|lifts?|passes|passed|reject\w*|suspend\w*|tighten\w*|restrict\w*|bans?|banning|banned|revok\w*|introduc\w*|agrees?|agreed|takes? effect|ends?|announc\w*)\b/i.test(t)
  const fiscal=politics&&enacted&&/\b(?:budget|debt ceiling|tax\w*|spending|stimulus|funding bill|government shutdown|subsid\w*|pension reform|privati[sz]ation)\b/i.test(t)
  const transition=politics&&(!/\b(?:wins?|won|defeats?|loses?|lost)\b/i.test(t)||/\b(?:elections?|runoff|majority|confidence vote|referendum|seats?|presidency|second term|third term)\b/i.test(t))&&!/\b(?:vice president|company president|bank president|president of the board|president of the company|president of the bank)\b/i.test(t)&&/\b(?:presidential|parliamentary|general|national|snap) election\w*\b|\b(?:prime minister|president|ruling coalition|confidence vote|no confidence|military coup|ruling party|parliamentary majority|opposition party)\b/i.test(t)&&/\b(?:wins?|won|defeats?|loses?|lost|resigns?|resigned|ousted|collaps\w*|topples?|overthrown|takes power|falls)\b/i.test(t)
  // Direct interstate escalation at an energy or semiconductor chokepoint
  // is a supply risk. Never infer that traffic or prices have actually changed.
  const theatre=t.replace(/\bu\.s\./gi,'US')
- const actionable=/\b(?:launch(?:es|ed)?|conduct(?:s|ed)?|carr(?:y|ies|ied) out|fire[sd]?)\s+(?:(?:major|fresh|joint|new|military|missile|air|ballistic|retaliatory|large scale) ){0,3}(?:attacks?|strikes?|airstrikes?|missiles?) (?:at|on|against|into|targeting)\b/i.test(theatre)
+ const actionable=/\b(?:launch(?:es|ed)?|resum(?:e[sd]?)|conduct(?:s|ed)?|carr(?:y|ies|ied) out|fire[sd]?)\s+(?:(?:major|fresh|joint|new|military|missile|air|ballistic|retaliatory|large scale) ){0,3}(?:attacks?|strikes?|airstrikes?|missiles?) (?:at|on|against|into|targeting)\b/i.test(theatre)
  const escalation=actionable&&(/\biran\b/i.test(t)&&/\b(?:us|u\.s|israel|israeli|united states)\b/i.test(theatre)||
   /\btaiwan\b/i.test(t)&&/\b(?:china|chinese)\b/i.test(t))&&
   !/\b(?:alleged|denied|plans?|likely|will|forecast|simulat\w*|exercises?|drill|rehears\w*|warns?|fears?|not|doubts?|unconfirmed|cyber|verbal|political|last year|years ago)\b|\?/i.test(t)
  if(!filing&&!disruption&&!fiscal&&/\bceasefire\b/i.test(t)&&/\b(?:accus\w*|missile alerts?|blame\w*|talks|rumou?rs?)\b/i.test(t)&&!/\b(?:oil|exports?|energy|metals?|grain|shipping|sanctions?|gas prices?)\b/i.test(t))
   return {...excluded('Conflict commentary without a new economic event'),worldNoise:true}
+ if(!filing&&/\bceasefire\b/i.test(t)&&/\b(?:rebel|militia|insurgents?|armed group)\b/i.test(t)&&!/\b(?:trade|ports?|oil|exports?|copper|metals?|mines?|grain|shipping|sanctions?|gas|pipeline)\b/i.test(t))
+  return {...excluded('Local truce without a reported trade effect'),worldNoise:true}
  const conflict=escalation||/\b(?:ceasefire|peace (?:deal|agreement)|embargo|export controls?|export restrictions?|trade pact|defence spending|defense spending|sanctions?|tariffs?|asset freeze|money transfers)\b/i.test(t)&&enacted||/\b(?:declares? war on|declared war on|launches (?:a )?(?:full scale )?invasion of|ceasefire (?:begins|collapses|expires))\b/i.test(t)
  const speculation=/\b(?:if|could|might|may|polls? suggest|poll shows|opinion|explainer|expected to|what (?:would|if)|projected to|campaign|rumou?rs?|claims?|weighs|considers?|threatens?|reportedly|denies|seeks?|urges?)\b/i.test(t)
  if(!filing&&!education&&!commentary&&!speculation&&!/\b(?:football|cricket|sports?|film|award show|local election)\b/i.test(t)&&(disruption||conflict||transition||fiscal)){
