@@ -46,7 +46,20 @@ export function brief(title,...details){
  let summary=detail?.replace(/^.{1,130}? has informed the (?:stock )?exchange (?:about|regarding) ['"]?(?:intimation regarding )?/i,'').replace(/['"]\.?$/,'').replace(/\bMTPA\b/gi,'million tonnes a year').replace(/\bYoY\b/gi,'year on year').replace(/\bQoQ\b/gi,'from the previous quarter')
  let impact='',risk=''
  const explain=(effect,downside)=>{impact=effect;risk=downside}
- if(/\bforce majeure\b/i.test(title)&&/\b(?:lng|crude|oil|gas|fuel|supplies|supply|exports?)\b/i.test(title)){
+ if(/\b(?:bitcoin|btc|ether(?:eum)?|eth|crypto(?:currenc(?:y|ies))?|stablecoins?|digital assets?|usdt|usdc|tether|binance|coinbase|solana|xrp|defi)\b/i.test(title)&&/\b(?:hack(?:s|ed)?|breach|exploit(?:ed)?|stolen|theft|withdrawals?|depeg\w*|loses (?:its )?peg|insolvency)\b/i.test(title)){
+  explain('Customers may face delays selling or redeeming assets on the affected platform.','Check the amount at risk and whether redemptions are available.')
+ }else if(/\b(?:bitcoin|btc|ether(?:eum)?|eth|crypto(?:currenc(?:y|ies))?|stablecoins?|digital assets?|usdt|usdc|tether|binance|coinbase|solana|xrp|defi)\b/i.test(title)&&/\b(?:etfs?|funds?)\b/i.test(title)&&/\b(?:inflows?|outflows?|redemptions?)\b/i.test(title)){
+  const net=title.match(/\b(?:see|sees|record|records|post|posts|report|reports)\s+(\$[\d.,]+\s*(?:million|billion|m|bn|b))\s+(?:in\s+)?net\s+(inflows|outflows)\b/i)
+  if(!summary&&net&&!/\b(?:may|could|might|forecast|expected|would)\b/i.test(title)){
+   const funds=title.slice(0,net.index).trim()
+   summary=net[2].toLowerCase()==='outflows'?'Investors withdrew '+net[1]+' more than they put into '+funds+'.':'Investors put '+net[1]+' more into '+funds+' than they withdrew.'
+  }
+  explain('Fund flows show changes in demand through investment products.','Flows can reverse, so a single session is a poor guide to price direction.')
+ }else if(/\b(?:bitcoin|btc|ether(?:eum)?|eth|crypto(?:currenc(?:y|ies))?|stablecoins?|digital assets?|usdt|usdc|tether|binance|coinbase|solana|xrp|defi)\b/i.test(title)&&/\b(?:rules?|sec|law|bill|regulat\w*|ban\w*|licen[sc]e)\b/i.test(title)){
+  explain('The decision can change which firms can offer digital assets and who can access them.','The jurisdiction, scope and effective date determine the effect.')
+ }else if(/\b(?:bitcoin|btc|ether(?:eum)?|eth|crypto(?:currenc(?:y|ies))?|stablecoins?|digital assets?|usdt|usdc|tether|binance|coinbase|solana|xrp|defi)\b/i.test(title)&&/\b(?:falls?|drops?|jumps?|surges?|rallies|plunges?|liquidations?)\b/i.test(title)){
+  explain('Large price moves can trigger forced selling or short covering in leveraged positions.','Liquidations can amplify volatility in both directions.')
+ }else if(/\bforce majeure\b/i.test(title)&&/\b(?:lng|crude|oil|gas|fuel|supplies|supply|exports?)\b/i.test(title)){
   explain('Buyers may have to replace contracted shipments at spot prices.','Check the volumes affected and how long the interruption lasts.')
  }else if(/\b(?:strait of hormuz|hormuz tankers?|red sea|suez canal|shipping lanes?|oil tankers?|black sea ports?|oil exports?|lng shipments?)\b/i.test(title)){
   explain('A change in route availability can move freight costs and delivery times.','Longer voyages or higher insurance costs could raise the landed cost of imports.')
@@ -409,6 +422,16 @@ export function editorial(title, tier=2, age=0){
  if(administrativeOnly&&!correction&&!urgent&&!/\b(?:approved|declared|default|penalty|new contract|issue of (?:ncd|debenture|bond))\b/i.test(t))return remove('Routine corporate announcement')
  const routine=filing&&/\b(?:daily buyback|buyback daily|daily report on buyback)\b/i.test(t)&&!urgent&&!correction||(notice||administrative)&&!correction&&!urgent&&!decision&&!funding
  if(routine||!filing&&/\b(?:trading window|securities notice)\b/i.test(t))return remove('Routine corporate announcement')
+ // Require a concrete digital asset event, not a forecast or a price ticker.
+ if(!filing&&/\b(?:bitcoin|btc|ether(?:eum)?|eth|crypto(?:currenc(?:y|ies))?|stablecoins?|digital assets?|usdt|usdc|tether|binance|coinbase|solana|xrp|defi)\b/i.test(t)){
+  if(/\b(?:sponsored|partner content|airdrops?|presale|pre sale|memecoins?|meme coins?|price predictions?|predictions?|price targets?|could|might|may hit|forecast\w*|to watch|analysts? (?:say|predict\w*|see\w*)|price today|technical analysis|best coins?|next big|how to|bullish|bearish)\b|\b\d+x\b|\?/i.test(t))return excluded('Crypto promotion or speculation')
+  const incident=/\b(?:hack(?:s|ed)?|breach|exploit(?:ed)?|stolen|theft|depegs?|depegged|loses (?:its )?peg|freeze[sd]? withdrawals|halts? withdrawals|suspends? withdrawals|bankruptcy|insolvency|defaults?|seizes?|laundering|fraud|liquidations?)\b/i.test(t)
+  const policy=/\b(?:sec|cftc|rbi|regulator\w*|congress|court|government|parliament|senate|central bank|rules?|legislation|law|bill|license|licence|ban|tax)\b/i.test(t)&&/\b(?:approv\w*|reject\w*|imposes?|bans?|banned|files?|sues?|charges?|fines?|passes|passed|adopts?|enacts?|sets?|announces?|issues?|tightens?|lifts?|grants?|blocks?|signs?|rules against|takes? effect|settles?)\b/i.test(t)
+  const flow=/\b(?:etfs?|funds?|reserves?|treasur(?:y|ies)|holdings?|exchange\w*)\b/i.test(t)&&/\b(?:inflows?|outflows?|withdrawals?|redemptions?|adds?|added|sold|sells?|buys?|bought|launch\w*|approv\w*|reject\w*|lists?|delists?)\b/i.test(t)
+  const move=/\b(?:surges?|jumps?|rises?|rose|rallies|gains?|up|down|falls?|fell|drops?|declines?|tumbles?|slides?|plunges?|sinks?|slumps?)\s+(?:(?:more than|nearly|over|by)\s+)?(?:[5-9]|\d{2,})(?:\.\d+)?\s*%|\b(?:all time high|record (?:high|low))\b/i.test(t)
+  if(incident||policy||flow||move)return {main:true,public:true,crypto:true,routine:false,urgent:incident,score:incident?91:policy?84:flow?78:70,reason:incident?'Digital asset risk':policy?'Crypto regulation':flow?'Crypto funds':'Crypto market move'}
+  if(!debt&&!funding)return excluded('No material crypto development')
+ }
  const marketEvent=!filing&&/\b(?:cyber ?attacks?|cybersecurity breach|data breach|institutional capital|institutional inflows?|bond yields?|market crash|capital inflows?|capital outflows?|bank deposits?|banking crisis|fpi flows?|fii flows?|foreign investment|gold prices?|silver prices?|oil prices?|policy rates?|central banks?|export curbs?|import duties|customs duty|monetary easing|liquidity injection|margin squeeze)\b/i.test(t)
  const investment=!filing&&/(?:₹|\$|\b(?:rs\.?|usd|inr)\s*)\s*[\d,.]+/i.test(t)&&/\b(?:investments?|invests?|expansion|plants?|funds?|orders?|contracts?|projects?)\b/i.test(t)
  const broad=marketEvent||investment||/\b(?:inflation|gdp|monetary policy|rate (?:cut|hike)|interest rates?|tariffs?|sanctions?|fiscal deficit|union budget|central bank|federal reserve|rbi|sebi|currency|rupee|crude oil|brent|nifty|sensex|nasdaq|treasury yields?)\b/i.test(t)
