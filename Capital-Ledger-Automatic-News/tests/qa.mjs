@@ -798,3 +798,7 @@ test('Undated Investing.com RSS checks only relevant pages and carries the verif
  assert.equal(s[0],'Markets');assert.match(s[1],/Digital assets/);assert.ok(s[1].includes('published='+(base-600000)))
  assert.match(s[3],/Investors put \$300 million more/)
 })
+test('Broker stock picks referencing a policy event stay out of news and alerts',()=>{
+ assert.equal(editorial('Goldman Sachs names its top copper stock after U.S. announces 15% tariff').removed,true)
+ assert.equal(editorial('United States announces 15% tariff on imported copper').main,true)
+})
