@@ -307,8 +307,8 @@ test('V12 repeated dispatches about a response do not repeat the original alert'
 })
 test('V12 short clip and written report group in either order without masking later news',()=>{
  const row=(id,t,media,at=now)=>['Global','Report | event='+id+' | published='+at,t,'','','','https://www.france24.com/en/'+(media?'video':'middle-east')+'/'+id]
- const title='US and Israel launch strikes on Iran'
- const clip=row('video',title,true,now+25*60000),full=row('text',title+', Tehran responds with missiles',false)
+ const title='India and Japan sign semiconductor trade pact'
+ const clip=row('video',title,true,now+25*60000),full=row('text',title+', chipmakers welcome closer ties',false)
  for(const rows of [[clip,full],[full,clip]])assert.deepEqual(new LedgerEvents([],true).distinct(rows),[full])
  assert.ok(new LedgerEvents([full]).find(clip))
  assert.ok(!new LedgerEvents([clip]).find(full))
@@ -319,4 +319,23 @@ test('V12 short clip and written report group in either order without masking la
   const copy=[...clip];copy[3]=info
   assert.ok(!new LedgerEvents([full]).find(copy))
  }
+})
+test('V12 one incident across four live reporting formats, later separate development preserved',()=>{
+ const row=(i,t,at=now)=>['Global','Report | event='+i+' | published='+at,t,'Summary: A new wave of strikes was reported.','','','https://www.france24.com/en/'+(i===1?'video/':'world/')+i]
+ const updates=['Middle East crisis live: Trump says US conducted major strikes on Iran','US and Israel launch strikes on Iran','US and Israel launch airstrikes against Iran as Trump reignites conflict','US and Israel launch strikes on Iran, Tehran responds with missiles'].map((t,i)=>row(i,t,now-i*480000))
+ const latest=updates[3]
+ assert.deepEqual(new LedgerEvents([],true).distinct(updates),[latest])
+ assert.deepEqual(new LedgerEvents([],true).distinct(updates.slice().reverse()),[latest])
+ assert.ok(new LedgerEvents([latest]).find(updates[0]))
+ assert.ok(!new LedgerEvents([latest]).find(row(5,updates[0][2],now+7200000)))
+ assert.ok(!new LedgerEvents([latest]).find(row(6,'US conducts second wave of strikes on Iran')))
+ assert.ok(!new LedgerEvents([updates[0]]).find(latest))
+})
+test('V12 no signup widgets and better source-backed summaries for detailed filings',()=>{
+ const sample=(t,s)=>['Companies','News | tier=1',t,'Summary: '+s,'Market impact: Unclear.\nRisk: Unknown.','Source','https://www.bseindia.com/story']
+ const rows=[sample('Rail Ltd (123456) — We wish to inform you that Rail Wheels Limited has successfully commenced commercial production with effect from today i.e. 1st January, 2027','The company filed “Production”. No further details were provided.'),sample('Bank shares drop','Bank shares fell as the lender reported a rise in loan defaults. Sign up for our daily newsletter to learn more.'),sample('India’s forex reserves rise to $702.43 billion','Headline only. No further details were provided.')]
+ const view=presentEdition({stories:rows},{}).stories.map(s=>readingNote(s).summary)
+ assert.match(view[0],/Rail Wheels Limited has commenced commercial production on 1st January, 2027/)
+ assert.match(view[1],/loan defaults/);assert.doesNotMatch(view[1],/Sign up/)
+ assert.match(view[2],/702.43 billion/)
 })
